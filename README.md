@@ -2,7 +2,11 @@
 
 Solus is a local second brain. It should help me recall and organize what I already know, and reason across it when I ask a harder question. I’m willing to wait longer for a better answer, but looking up a known keyword shouldn’t require a model or a fresh vault scan.
 
-**Status:** Rebuild design only. This repository does not yet contain the application. The milestones and storage details below are proposals, not shipped behavior.
+**Status:** Clean-slate design. This repository does not yet contain the application. The milestones and storage details below are proposals, not shipped behavior.
+
+## Clean-slate rebuild
+
+Build the new Solus from scratch. Do not reuse v1 code, modules, schemas, indexes, stored memories, configuration, or compatibility layers. Do not require the old checkout or a migration step. Start with a fresh writable Solus folder and build the new index directly from explicitly approved Obsidian source notes. Existing notes remain independent inputs, and the old checkout and its data are left untouched. CTX is a separate project that the new Solus can integrate with.
 
 ## Decisions so far
 
@@ -87,7 +91,7 @@ Keep terminal output, window contents, and desktop snapshots out of default reca
 
 Build a small, offline loop: tell Solus a project decision, see it saved with a source in its own folder, index it, switch back to that project with CTX, and ask where I left off. Get deterministic retrieval and the evidence link working first. Then add the two model outcomes: request more evidence or report a summary with optional suggestions.
 
-Use a synthetic Obsidian vault so the same tests can run against the old and new implementations without private notes:
+Use a synthetic Obsidian vault to test the new implementation without private notes or any dependency on v1:
 
 - Find a passage from a direct key and another from a related key or Obsidian backlink in an unrelated folder. Ignore a similarly worded distractor and terminate on a link cycle.
 - Summarize every note in a course folder with citations beside the claims. Count courses supported by folders separately from explicit completion records.
@@ -97,4 +101,4 @@ Use a synthetic Obsidian vault so the same tests can run against the old and new
 - Confirm suggestions are marked as proposals, cannot invoke actions, and do not become facts or decisions in memory on their own.
 - Confirm corrections win and forgotten memories stay forgotten. Verify that the scan and query leave source files byte-for-byte unchanged, refuse writes through path traversal or symlinks, and create no persistent Solus files outside its designated folder.
 
-Compare source coverage, claim support, and lookup time against a simpler keyword-only baseline. Measure candidate selection separately from model-reading time. Measure whether extra evidence batches improve summaries enough to justify their time.
+Compare source coverage, claim support, and lookup time against a new, simple keyword-only baseline. Measure candidate selection separately from model-reading time. Measure whether extra evidence batches improve summaries enough to justify their time.
