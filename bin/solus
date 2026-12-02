@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+PYTHONPATH="$base" exec python3 -P -s -B -m solus "$@"

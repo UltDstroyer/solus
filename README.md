@@ -2,7 +2,41 @@
 
 Solus is a local second brain. It should help me recall and organize what I already know, and reason across it when I ask a harder question. I’m willing to wait longer for a better answer, but looking up a known keyword shouldn’t require a model or a fresh vault scan.
 
-**Status:** Clean-slate design. This repository does not yet contain the application. The milestones and storage details below are proposals, not shipped behavior.
+**Status:** Clean-slate implementation on the rebuild branch. The architecture below describes its design and acceptance goals.
+
+## Start here
+
+Requirements: Python 3.11+ on Linux, with Landlock ABI 3 or newer enabled, or bubblewrap with unprivileged user namespaces. No Python packages or model downloads are required for offline extractive reports. From the checkout:
+
+```sh
+./bin/solus setup "/path/to/Obsidian/Vault"
+./bin/solus --vault "/path/to/Obsidian/Vault" chat
+```
+
+Setup indexes that vault’s Markdown and creates a private `Solus/` folder. To limit indexing, pass `--root Coursework` (repeat `--root` for more folders). To avoid an existing folder, put `--state-folder SolusNew` before the command. Existing state without a matching configuration is not adopted. Once set up, omit `--vault` when working from that vault or a subfolder. With Nix, use `nix run . -- setup /path/to/vault` or add this repository’s default package to your profile; the package exposes `solus` and `ctx-ext-solus`. Show a command’s options with `--help`. Using Nix to fetch/build the package may need network access; Solus does not need it for recall.
+
+```sh
+solus ask "What did I write about Rust?"
+solus ask --mode cover --collection "Coursework/CS 430" "Summarize this course"
+solus ask --mode deep "How do ownership rules affect the parser?"
+solus ask --mode count "How many courses did I take?"
+solus bind jacart Projects/JACART
+solus watch
+```
+
+Use the launcher `./bin/solus` in place of `solus` if it is not installed. Interactive chat starts periodic rescans while it runs; `watch` does the same in a dedicated foreground terminal (default 60 seconds, configurable via setup). `scan` refreshes immediately. Nothing installs a daemon or writes service configuration. Reload chat/watch after changing configuration.
+
+Without a model, Solus reports excerpts from matching passages with a code-built evidence link. It does not invent suggestions. To enable prose summaries and suggestions, run setup again with `--model qwen3:8b` (substitute a model already installed on your trusted local Ollama server). Run Ollama with cloud features disabled, e.g. set `OLLAMA_NO_CLOUD=1` on the server. Solus sends evidence only to the explicitly configured loopback server and never pulls models. Use `--model none` to return to the network-free mode.
+
+Rules automatically retain clear first-person statements, e.g. “We decided to evaluate recorded runs” or “I prefer concise reports.” Use `solus memory list`, `solus memory remember TEXT`, `solus memory correct ID TEXT`, or `solus memory forget ID` to manage them. A compact evidence link opens the local Obsidian trace. In a terminal that can’t open links, use `solus evidence ID` or open the corresponding `evidence-ID.md` file in Obsidian. Saved traces record locations, not excerpts.
+
+The index recognizes Obsidian wikilinks/backlinks, standard internal Markdown links, frontmatter aliases, and explicit frontmatter relationships such as `solus-builds-on: "[[Other Note]]"` or `solus-related: "key:rust/borrowing"`. It does not guess unsupported typed relationships. Source revisions are rechecked when passages are read. Code validates model citation IDs, but this does not independently verify that the model interpreted each passage correctly.
+
+`ctx solus` works when the wrapper is on PATH. Standalone Solus reads the current workspace hint without invoking a command that can mutate CTX state. The hint only ranks configured sources and can be overridden with `--context`. The filesystem boundary uses Landlock or a verified read-only bubblewrap mount. It fails closed if neither can enforce the boundary.
+
+```sh
+python3 -B -m unittest discover -s tests -v
+```
 
 ## Clean-slate rebuild
 
@@ -83,9 +117,9 @@ Solus does not execute suggestions, run commands on the user’s behalf, control
 
 ## CTX boundary
 
-Use the active context from [CTX’s extension interface](https://github.com/UltDstroyer/ctx-switcher/blob/main/docs/EXTENSIONS.md) for `ctx solus` when available. Standalone Solus can ask CTX for the active slug through `ctx current`. Map a slug only to explicitly configured sources and prefer those in retrieval; allow an explicit override and work normally with no CTX session. Show which context influenced the answer.
+Use the active context from [CTX’s extension interface](https://github.com/UltDstroyer/ctx-switcher/blob/main/docs/EXTENSIONS.md) for `ctx solus` when available. Standalone Solus can read the active slug from CTX’s local current-context marker without running the CTX CLI. Map a slug only to explicitly configured sources and prefer those in retrieval; allow an explicit override and work normally with no CTX session. Show which context influenced the answer.
 
-Keep terminal output, window contents, and desktop snapshots out of default recall. Solus reads the active CTX slug; it does not switch workspaces, gain access to data based on the slug alone, or delegate writes outside its folder. CTX’s coding and desktop controls are separate. Voice, coding execution, self-modification, and custom model training are outside the initial recall milestone.
+Keep terminal output, window contents, and desktop snapshots out of default recall. Solus reads the active CTX slug; it does not switch workspaces, gain access to data based on the slug alone, or delegate writes outside its folder. CTX’s coding and desktop controls are separate. Solus does not execute coding or desktop actions. Voice and custom model training are outside the initial recall milestone.
 
 ## First milestone
 

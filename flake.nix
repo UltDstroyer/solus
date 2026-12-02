@@ -1,0 +1,31 @@
+{
+  description = "Solus: offline, advisory-only Obsidian recall";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  outputs = { self, nixpkgs }:
+    let
+      each = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+    in {
+      packages = each (system:
+        let pkgs = nixpkgs.legacyPackages.${system};
+        in {
+          default = pkgs.stdenvNoCC.mkDerivation {
+            pname = "solus";
+            version = "0.1.0";
+            src = self;
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            dontBuild = true;
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out/lib" "$out/bin"
+              cp -r solus "$out/lib/"
+              makeWrapper "${pkgs.python3}/bin/python3" "$out/bin/solus" \
+                --set PYTHONPATH "$out/lib" --set PYTHONNOUSERSITE 1 --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.bubblewrap ]}" \
+                --add-flags "-P -s -B -m solus"
+              makeWrapper "$out/bin/solus" "$out/bin/ctx-ext-solus"
+              runHook postInstall
+            '';
+            meta.mainProgram = "solus";
+          };
+        });
+    };
+}

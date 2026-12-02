@@ -1,0 +1,473 @@
+"""Command-line entry point for the clean-slate Solus."""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import sys
+import threading
+import time
+from urllib.parse import quote
+
+from . import __version__, advice, index, memory
+from .workspace import BoundaryError, STATE_NAME, Store
+
+_CONFIG = "config.json"
+_INDEX = "recall-index.json"
+_SCOPE = re.compile(r"[a-z0-9][a-z0-9-]{0,95}\Z")
+_TRACE = re.compile(r"[a-f0-9]{20}\Z")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def safe_value(value: str) -> str:
+    return _CONTROL.sub("", value)
+
+
+def scope_name(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    if len(value) > 96 or not _SCOPE.fullmatch(value):
+        raise ValueError("Context names use letters, digits and dashes")
+    return value
+
+
+def workspace_hint(env=None):
+    """Read CTX's workspace hint without running its state-locking CLI."""
+    env = os.environ if env is None else env
+    if env.get("CTX_EXTENSION_API_VERSION") == "1":
+        try:
+            return scope_name(env.get("CTX_CONTEXT"))
+        except ValueError:
+            return None
+    xdg = env.get("XDG_CONFIG_HOME") or str(Path(env.get("HOME", "~")).expanduser() / ".config")
+    try:
+        fd = os.open(Path(xdg) / "ctx/state/current", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as source:
+            data = source.read(128).decode("ascii")
+        return scope_name(data.strip())
+    except (OSError, ValueError):
+        return None
+
+
+def relative_folder(vault, value, state):
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts or "\\" in value or (path.parts and path.parts[0] == state):
+        raise ValueError("Choose a source folder relative to the vault, outside Solus state")
+    folder = vault
+    for part in path.parts:
+        folder = folder / part
+        if folder.is_symlink():
+            raise ValueError("Source roots cannot contain symlinks")
+    if not folder.is_dir():
+        raise ValueError(f"Source folder does not exist: {value}")
+    return path.as_posix()
+
+
+def vault_path(value, state):
+    if value:
+        return Path(value).expanduser().resolve(strict=True)
+    here = Path.cwd()
+    for path in (here, *here.parents):
+        if (path / state / _CONFIG).is_file():
+            return path
+    raise ValueError("Pass --vault /path/to/vault, or run from a configured Obsidian vault")
+
+
+def load_config(store):
+    conf = store.read_json(_CONFIG)
+    if not isinstance(conf, dict) or conf.get("schema") != 1:
+        raise ValueError("Solus is not set up in this folder. Run solus setup /path/to/vault")
+    return conf
+
+
+def refresh(store, conf, *, scan_sources=True):
+    memory.maintain(store)
+    previous = store.read_json(_INDEX)
+    updated = index.build_index(store.vault, conf["roots"], store.state_name, previous=previous,
+                                memories=memory.active(store), scan_sources=scan_sources)
+    if updated != previous:
+        store.write_json(_INDEX, updated)
+    return updated
+
+
+def configure(store, args):
+    with store.lock():
+        conf = store.read_json(_CONFIG)
+        if conf is None:
+            # Never adopt v1 files or another app's existing state folder.
+            if set(os.listdir(store.fd)) - {"state.lock"}:
+                raise BoundaryError("Choose a fresh Solus folder using --state-folder before setup")
+            conf = {"schema": 1, "roots": ["."], "model": None, "port": 11434,
+                    "interval": 60, "contexts": {}}
+        elif not isinstance(conf, dict) or conf.get("schema") != 1:
+            raise BoundaryError("Choose a fresh Solus folder; the existing configuration is unsupported")
+        for key in ("port", "interval"):
+            value = getattr(args, key)
+            if value is not None:
+                conf[key] = value
+        if args.model is not None:
+            conf["model"] = None if args.model == "none" else args.model
+        if args.root is not None:
+            conf["roots"] = list(dict.fromkeys(relative_folder(store.vault, root, store.state_name)
+                                               for root in args.root))
+        if conf.get("model"):
+            advice.Ollama(conf["model"], conf["port"])  # Validate without contacting it.
+        result = refresh(store, conf)
+        store.write_json(_CONFIG, conf)
+    return result
+
+
+def model_of(conf):
+    return advice.Ollama(conf["model"], conf["port"]) if conf.get("model") else None
+
+
+def _escape(value):
+    return re.sub(r"([\\`*_{}\[\]()<>#!|])", r"\\\1", safe_value(str(value))).replace("\n", " ")
+
+
+def obsidian_path(path):
+    return "obsidian://open?path=" + quote(str(path), safe="")
+
+
+def write_trace(store, result, rows, context):
+    trace = secrets.token_hex(10)
+    name = f"evidence-{trace}.md"
+    keys = result.get("keys", [])
+    lines = ["# Solus evidence", "",
+             f"- Created: {dt.datetime.now(dt.timezone.utc).isoformat()}",
+             f"- Workspace: {_escape(context or 'none')}",
+             f"- Starting keys: {', '.join(_escape(k) for k in keys) or 'none'}",
+             "", "## Passages", ""]
+    for n, item in enumerate(rows, 1):
+        rel = PurePosixPath(item["file"])
+        if rel.is_absolute() or ".." in rel.parts:
+            continue
+        heading = item.get("heading") or "note"
+        start, end = item.get("start", 1), item.get("end", 1)
+        link = obsidian_path(store.vault.joinpath(*rel.parts))
+        lines.append(f"- [{n}] [{_escape(item['file'])}]({link}) · {_escape(heading)} · lines {start}–{end}")
+        branch = item.get("branch")
+        if branch:
+            lines.append("  - Branch: " + _escape(" → ".join(map(str, branch))
+                                                        if isinstance(branch, list) else branch))
+    if not rows:
+        lines.append("- No verified source passages.")
+    lines.extend(("", "## Traversal", ""))
+    for edge in result.get("edges", []):
+        lines.append("- " + _escape(json.dumps(edge, ensure_ascii=False)))
+    coverage = result.get("coverage", {})
+    lines.extend(("", "## Coverage", "",
+                  _escape(json.dumps(coverage, ensure_ascii=False, sort_keys=True)), ""))
+    store.write_text(name, "\n".join(lines))
+    return {"id": trace, "uri": obsidian_path(store.root / name)}
+
+
+def infer_mode(question, collection=None):
+    """Deterministic convenience routing; explicit mode still wins."""
+    q = question.casefold()
+    if collection:
+        return "cover"
+    if re.search(r"\b(?:how many|count|number of)\b.*\b(?:courses?|classes)\b", q):
+        return "count"
+    if (re.search(r"\b(?:summari[sz]e|summary|study guide|review)\b", q)
+            and (re.search(r"\b(?:course|folder|directory|collection)\b", q)
+                 or index.COURSE.search(q))):
+        return "cover"
+    if re.search(r"\b(?:compare|contrast|across|connect|relate)\b", q):
+        return "deep"
+    return "find"
+
+
+def ask(store, conf, question, context=None, mode="auto", collection=None, learn=True):
+    question = question.strip()
+    if not question or len(question) > 4000:
+        raise ValueError("Provide a question or statement of 1–4000 characters")
+    scope = scope_name(context) if context is not None else workspace_hint()
+    mode = infer_mode(question, collection) if mode == "auto" else mode
+    with store.lock():
+        added = memory.capture(store, question, scope=scope) if learn else []
+        existing = store.read_json(_INDEX)
+        data = (refresh(store, conf, scan_sources=False)
+                if added or not isinstance(existing, dict) or existing.get("version") != index.VERSION
+                else existing)
+        approved_memories = {row["source"] for row in memory.records(store)
+                             if row["status"] == "active"}
+    folder = conf["contexts"].get(scope) if scope else None
+    result = index.retrieve(data, question, scope=folder or scope,
+                            mode="collection" if mode == "cover" else mode,
+                            collection=collection, scope_hint=scope,
+                            max_hops=3 if mode == "deep" else 1)
+    coverage = result.setdefault("coverage", {})
+    gaps = coverage.setdefault("gaps", [])
+    if coverage.get("errors"):
+        gaps.append("Some sources could not be indexed; coverage may be incomplete.")
+    if coverage.get("missing"):
+        gaps.append("Not covered: " + ", ".join(map(str, coverage["missing"][:12])))
+    if coverage.get("truncated"):
+        gaps.append("The traversal or coverage limit omitted some candidates.")
+    candidates = iter(result["candidates"])
+    failures = []
+    def source_allowed(source):
+        return source in approved_memories or index.source_allowed(source, conf["roots"], store.state_name)
+
+    def take(n):
+        batch = []
+        for row in candidates:
+            try:
+                if not source_allowed(row["file"]):
+                    raise ValueError("Source outside approved roots")
+                original = index.read_passage(store.vault, row)
+            except (OSError, ValueError, UnicodeError) as error:
+                failures.append({"file": row["file"], "reason": type(error).__name__})
+                continue
+            batch.append(dict(row, text=original))
+            if len(batch) == n:
+                break
+        return batch
+
+    if mode == "count":
+        count = result.get("count") or {}
+        rows = take(80)
+        summary = (f"Courses with folder evidence in the index: {count.get('taken', 0)}. "
+                   f"Explicit completions in the index: {count.get('completed', 0)}.")
+        if failures or coverage.get("errors"):
+            summary += " Some indexed evidence could not be verified; treat these counts as partial."
+        report = {"summary": summary, "suggestions": [], "used": rows, "count": count, "gaps": []}
+    else:
+        full_collection = mode == "cover"
+        if full_collection:
+            # Enumerate and verify each candidate; exact coverage stays visible
+            # even if the bounded model transcript represents only some sections.
+            available = take(len(result["candidates"])) if result["candidates"] else []
+            collected = iter(available)
+
+            def take_for_advice(n):
+                return [item for _, item in zip(range(n), collected)]
+
+            report = advice.advise(question, take_for_advice, model_of(conf),
+                                   coverage=coverage, initial=32, max_sources=32)
+            report["checked_count"] = len(available)
+            report["available_count"] = coverage.get("available", len(result["candidates"]))
+            checked_files = {item["file"] for item in available}
+            cited = {identity for claim in report.get("claims", []) for identity in claim["source_ids"]}
+            represented = {item["file"] for item in report["used"] if str(item["id"]) in cited}
+            omitted = sorted((set(coverage.get("files", [])) | checked_files) - represented)
+            if omitted:
+                gaps.append("Not summarized within the evidence budget: " + ", ".join(omitted[:20]))
+        else:
+            report = advice.advise(question, take, model_of(conf), coverage=coverage)
+
+    if failures:
+        coverage["unreadable_or_stale"] = failures
+        gaps.append("Some indexed passages changed or could not be read; run solus scan.")
+    report["gaps"] = list(dict.fromkeys([*report.get("gaps", []), *gaps]))
+    with store.lock():
+        trace = write_trace(store, result, report.get("used", []), scope)
+    # Source passages are not emitted again in structured output. The trace
+    # carries source locations; these are the bounded, verified selections.
+    report["used"] = [{k: x[k] for k in ("id", "file", "heading", "start", "end") if k in x}
+                      for x in report.get("used", [])]
+    return dict(report, evidence=trace, workspace=scope, scope_folder=folder,
+                coverage=coverage, saved_memories=[row["id"] for row in added])
+
+
+def display(report, stream=None):
+    stream = sys.stdout if stream is None else stream
+    claims = report.get("claims", [])
+    if claims:
+        passage_numbers = {str(row["id"]): n for n, row in enumerate(report["used"], 1)}
+        for claim in claims:
+            refs = [str(passage_numbers[ref]) for ref in claim["source_ids"] if ref in passage_numbers]
+            label = " [" + ", ".join(refs) + "]" if refs else ""
+            print(safe_value(claim["text"]) + label, file=stream)
+    else:
+        print(safe_value(report["summary"]), file=stream)
+    for idea in report["suggestions"]:
+        print("Suggestion: " + safe_value(idea), file=stream)
+    if report.get("workspace"):
+        print("Workspace: " + report["workspace"], file=stream)
+    for gap in report.get("gaps", []):
+        print("Coverage: " + safe_value(str(gap)), file=stream)
+    if report.get("saved_memories"):
+        print("Saved memory: " + ", ".join(report["saved_memories"]), file=stream)
+    evidence = report["evidence"]
+    label = "Evidence ↗"
+    if stream.isatty() and not os.environ.get("NO_COLOR"):
+        print(f"\033]8;;{evidence['uri']}\033\\{label}\033]8;;\033\\  ({evidence['id']})", file=stream)
+    else:
+        print(f"[{label}]({evidence['uri']})", file=stream)
+
+
+def positive(low, high):
+    def parse(text):
+        try:
+            n = int(text)
+        except ValueError as e:
+            raise argparse.ArgumentTypeError("expected an integer") from e
+        if not low <= n <= high:
+            raise argparse.ArgumentTypeError(f"expected {low}–{high}")
+        return n
+    return parse
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="solus", description="Offline Obsidian recall and advice")
+    p.add_argument("--vault", help="local Obsidian vault (default: detect from current directory)")
+    p.add_argument("--state-folder", default=STATE_NAME, help="one writable vault subfolder (default: Solus)")
+    p.add_argument("--version", action="version", version=__version__)
+    commands = p.add_subparsers(dest="command")
+    setup = commands.add_parser("setup", help="create state in the vault and index approved sources")
+    setup.add_argument("path", nargs="?")
+    setup.add_argument("--root", action="append", help="approved relative source folder; repeat to allow more")
+    setup.add_argument("--model", help="installed local Ollama model, or none for extractive reports")
+    setup.add_argument("--port", type=positive(1, 65535))
+    setup.add_argument("--interval", type=positive(2, 86400), help="seconds between scans")
+    commands.add_parser("scan", help="refresh the local key map")
+    watch = commands.add_parser("watch", help="refresh immediately and periodically while running")
+    watch.add_argument("--once", action="store_true")
+    entries = commands.add_parser("ask", help="ask a question or share a decision")
+    entries.add_argument("question", nargs="+")
+    entries.add_argument("--context", help="override CTX workspace")
+    entries.add_argument("--mode", choices=("auto", "find", "cover", "deep", "count"), default="auto")
+    entries.add_argument("--collection", help="relative indexed folder for cover or count")
+    entries.add_argument("--no-learn", action="store_true")
+    entries.add_argument("--json", action="store_true", help="machine-readable report")
+    chat = commands.add_parser("chat", help="interactive recall and periodic indexing")
+    chat.add_argument("--context")
+    chat.add_argument("--no-learn", action="store_true")
+    mem = commands.add_parser("memory", help="inspect, remember, correct, or forget")
+    subs = mem.add_subparsers(dest="memory_command", required=True)
+    subs.add_parser("list")
+    remember = subs.add_parser("remember")
+    remember.add_argument("text", nargs="+")
+    remember.add_argument("--context")
+    correction = subs.add_parser("correct")
+    correction.add_argument("id")
+    correction.add_argument("text", nargs="+")
+    forget = subs.add_parser("forget")
+    forget.add_argument("id")
+    bind = commands.add_parser("bind", help="associate a CTX slug with a vault folder")
+    bind.add_argument("slug")
+    bind.add_argument("folder")
+    evidence = commands.add_parser("evidence", help="show the code-built trace for an answer")
+    evidence.add_argument("id")
+    return p
+
+
+def scan_loop(store, conf, stop=None):
+    while not (stop and stop.is_set()):
+        try:
+            with store.lock():
+                refresh(store, conf)
+        except (OSError, ValueError, BoundaryError) as e:
+            print(f"solus: scan did not finish: {safe_value(str(e))}", file=sys.stderr)
+        if stop is None:
+            time.sleep(conf["interval"])
+        elif stop.wait(conf["interval"]):
+            break
+
+
+def chat_loop(store, conf, args):
+    stop = threading.Event()
+    # A thread created after the write boundary is applied inherits it.
+    worker = threading.Thread(target=scan_loop, args=(store, conf, stop), daemon=True)
+    worker.start()
+    try:
+        print("Solus. Ask a question or tell me a decision. /exit to stop.")
+        while True:
+            try:
+                question = input("solus> ").strip()
+            except EOFError:
+                break
+            if question == "/exit":
+                break
+            if question:
+                try:
+                    display(ask(store, conf, question, context=args.context, learn=not args.no_learn))
+                except (OSError, ValueError, BoundaryError) as e:
+                    print(f"solus: {safe_value(str(e))}", file=sys.stderr)
+    finally:
+        stop.set()
+        worker.join()
+
+
+def main(argv=None):
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    args = parser().parse_args(raw_args)
+    command = args.command or "chat"
+    if not args.command:
+        args.context, args.no_learn = None, False
+    if sys.platform != "linux":
+        print("solus: this build requires Linux with Landlock or bubblewrap", file=sys.stderr)
+        return 1
+    try:
+        path = vault_path(getattr(args, "path", None) or args.vault, args.state_folder)
+        wrapped = bool(os.environ.get("SOLUS_MOUNT_BOUNDARY"))
+        with Store(path, args.state_folder, create=command == "setup" and not wrapped) as store:
+            if not store.mount_boundary():
+                try:
+                    store.restrict()
+                except BoundaryError as error:
+                    store.bubblewrap(raw_args, error)
+            if command == "setup":
+                configure(store, args)
+                print(f"Solus is ready. State: {store.root}")
+                return 0
+            conf = load_config(store)
+            if command == "scan" or (command == "watch" and args.once):
+                with store.lock():
+                    refresh(store, conf)
+                print("Index refreshed.")
+            elif command == "watch":
+                scan_loop(store, conf)
+            elif command == "ask":
+                report = ask(store, conf, " ".join(args.question), args.context, args.mode,
+                             args.collection, not args.no_learn)
+                if args.json:
+                    print(json.dumps(report, ensure_ascii=False))
+                else:
+                    display(report)
+            elif command == "chat":
+                chat_loop(store, conf, args)
+            elif command == "evidence":
+                if not _TRACE.fullmatch(args.id):
+                    raise ValueError("Invalid evidence ID")
+                value = store.read_text(f"evidence-{args.id}.md")
+                if value is None:
+                    raise ValueError("No evidence branch with that ID")
+                print(safe_value(value), end="")
+            elif command == "bind":
+                slug = scope_name(args.slug)
+                if not slug:
+                    raise ValueError("Context slug is required")
+                with store.lock():
+                    conf = load_config(store)
+                    conf["contexts"][slug] = relative_folder(store.vault, args.folder, store.state_name)
+                    store.write_json(_CONFIG, conf)
+                print(f"Workspace {slug} bound to {conf['contexts'][slug]}.")
+            elif command == "memory":
+                with store.lock():
+                    if args.memory_command == "list":
+                        print(json.dumps(memory.records(store), ensure_ascii=False, indent=2))
+                        return 0
+                    if args.memory_command == "remember":
+                        value = memory.capture(store, " ".join(args.text),
+                                               scope=scope_name(args.context) or workspace_hint(),
+                                               explicit=True)
+                    elif args.memory_command == "correct":
+                        value = memory.correct(store, args.id, " ".join(args.text))
+                    else:
+                        memory.forget(store, args.id)
+                        value = {"forgotten": args.id}
+                    refresh(store, conf, scan_sources=False)
+                print(json.dumps(value, ensure_ascii=False, indent=2))
+    except KeyboardInterrupt:
+        return 0
+    except (ValueError, OSError, BoundaryError, KeyError) as e:
+        print(f"solus: {safe_value(str(e))}", file=sys.stderr)
+        return 1
+    return 0

@@ -1,0 +1,115 @@
+"""Synthetic-vault integration through the command entry point."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from solus import cli
+from solus.workspace import Store
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.vault = Path(self.temp.name)
+        self.state = self.vault / "Solus"
+        override = patch.object(Store, "restrict")
+        override.start()
+        self.addCleanup(override.stop)
+        env = patch.dict(os.environ, {
+            "CTX_EXTENSION_API_VERSION": "1", "CTX_CONTEXT": "parser",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
+    def command(self, *args, expected=0):
+        output, errs = StringIO(), StringIO()
+        with redirect_stdout(output), redirect_stderr(errs):
+            status = cli.main(["--vault", str(self.vault), *args])
+        self.assertEqual(status, expected, errs.getvalue())
+        return output.getvalue()
+
+    def note(self, name, data):
+        path = self.vault / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+        return path
+
+    def ask(self, *args):
+        return json.loads(self.command("ask", "--json", *args))
+
+    def test_ctx_recall_memory_correction_and_forget(self):
+        source = self.note("Compiler/Tokens.md", "# Tokens\nLark separates words into tokens.\n")
+        self.command("setup", "--interval", "2")
+        self.command("bind", "parser", "Compiler")
+        added = self.ask("We decided to evaluate with golden parser fixtures.")
+        memory_id, = added["saved_memories"]
+        report = self.ask("Where did I leave off?")
+        self.assertEqual(report["workspace"], "parser")
+        self.assertEqual(report["scope_folder"], "Compiler")
+        self.assertIn("golden parser fixtures", report["summary"])
+        trace = Path(parse_qs(urlsplit(report["evidence"]["uri"]).query)["path"][0])
+        self.assertEqual(trace.parent, self.state)
+        self.assertIn("obsidian://open?", trace.read_text())
+        self.assertNotIn("golden parser fixtures", trace.read_text())
+        self.assertIn("# Solus evidence", self.command("evidence", report["evidence"]["id"]))
+        updated = json.loads(self.command("memory", "correct", memory_id, "Decision: use inline parser fixtures."))
+        new = self.ask("Where did I leave off?")
+        self.assertIn("inline parser fixtures", new["summary"])
+        self.assertNotIn("golden parser fixtures", new["summary"])
+        self.command("memory", "forget", updated["id"])
+        self.command("watch", "--once")
+        self.assertEqual(self.ask("We decided to evaluate with golden parser fixtures.")["saved_memories"], [])
+        self.assertFalse(list(self.state.glob("memory-*.md")))
+        self.assertEqual(source.read_text(), "# Tokens\nLark separates words into tokens.\n")
+
+    def test_cover_and_counts(self):
+        self.note("CS 430/Scanners.md", "# Scanner\nThe scanner produces token objects.\n")
+        self.note("CS 430/Parsers.md", "# Parser\nThe parser produces a tree.\n")
+        self.note("CS 445/Models.md", "# Models\nThe model learns from labeled data.\n")
+        self.note("Transcript.md", "# Record\nCompleted CS 430.\n")
+        self.command("setup")
+        report = self.ask("--mode", "cover", "--collection", "CS 430", "Summarize course")
+        self.assertEqual({row["file"] for row in report["used"]},
+                         {"CS 430/Scanners.md", "CS 430/Parsers.md"})
+        self.assertIn("scanner produces", report["summary"])
+        self.assertIn("parser produces", report["summary"])
+        count = self.ask("How many courses?")
+        self.assertEqual(count["count"]["taken"], 2)
+        self.assertEqual(count["count"]["completed"], 1)
+
+    def test_stale_and_out_of_scope_sources(self):
+        original = self.note("Study/Rust.md", "# Rust\nRust handles lifetimes.\n")
+        outside = self.note("Private/Secret.md", "# Rust\nNever use this file.\n")
+        self.command("setup", "--root", "Study")
+        initial = self.ask("rust")
+        self.assertNotIn("Private", str(initial["used"]))
+        original.write_text("# TypeScript\nNo old text.\n")
+        report = self.ask("rust")
+        self.assertNotIn("handles lifetimes", report["summary"])
+        self.assertIn("changed", " ".join(report["gaps"]))
+        moved = original.with_name("Moved.md")
+        original.rename(moved)
+        self.command("scan")
+        self.assertEqual(self.ask("TypeScript")["used"][0]["file"], "Study/Moved.md")
+        self.assertEqual(outside.read_text(), "# Rust\nNever use this file.\n")
+
+    def test_advisory_no_action(self):
+        self.note("Plan.md", "# Plan\nParser tests use fixtures.\n")
+        self.command("setup")
+        self.command("setup", "--model", "model:test")
+        with patch.object(cli, "model_of", return_value=lambda p, timeout: {
+            "kind": "report",
+            "claims": [{"text": "Parser tests use fixtures.", "source_ids": [p["evidence"][0]["id"]]}],
+            "suggestions": ["Consider adding a missing-token case."],
+        }):
+            report = self.ask("How should I improve the parser plan?")
+        self.assertEqual(report["suggestions"], ["Consider adding a missing-token case."])
+        self.assertEqual(json.loads(self.command("memory", "list")), [])
+        self.assertEqual({x.name for x in self.vault.iterdir()}, {"Plan.md", "Solus"})
