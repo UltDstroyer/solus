@@ -7,8 +7,9 @@ Solus is a local second brain. It should help me recall and organize what I alre
 ## Decisions so far
 
 - **Keep the original notes intact.** Obsidian notes are the source material. Solus can write its own memories and links in an approved, separate folder in Obsidian. No silent edits to the original vault notes.
-- **Remember important things automatically.** Don’t require approval for each memory. Save decisions, standing preferences, corrections, and facts that will matter later. Keep one-off requests, current activity, and unsettled ideas temporary unless they become useful on their own.
+- **Remember important things automatically.** Don’t require approval for each memory. Save decisions, standing preferences, corrections, and facts that will matter later. Start with explicit, code-detectable signals for deciding what to retain; a generated summary is never the source of a new fact. Keep one-off requests, current activity, and unsettled ideas temporary unless they become useful on their own.
 - **Build recall offline.** Scan approved vault roots recursively on a schedule. Keep a persistent lookup map so a key can jump directly to data and to other keys. Read the original passages only after choosing what to inspect.
+- **Code gathers the evidence and builds the links.** The local model has two jobs: decide whether it needs more evidence and how much, or summarize the evidence it already has. It never picks the sources or generates the source links.
 - **Use CTX.** CTX owns workspace switching, KDE desktops, tmux sessions, and its own coding approvals. Solus uses the active workspace as a cue for recall, not as proof, a requirement, or permission.
 
 ## What a memory is
@@ -42,7 +43,7 @@ passage 91 → note ID + heading/range + source revision
 1. On each scheduled pass, walk the approved roots recursively and inventory the notes. Use metadata and content fingerprints to avoid reparsing unchanged files. Separate read-only source indexing from writes to the Solus folder.
 2. For changed notes, update headings, passage references, key postings, Obsidian links and backlinks. Keep reverse references from each file to the postings and edges it contributed so edits and deletes can remove old entries and recheck the affected links. Publish an internally consistent index; recall should not see a half-written scan. Report stale or partial coverage rather than treating it as complete.
 3. Prefer links already written in Obsidian, unambiguous identifiers within the right project or course, and known aliases. Shared wording or local similarity can suggest a candidate but cannot establish a durable link on its own.
-4. For a semantic memory link, check the source passages on both sides and record what they support: **same thing**, **builds on** (including implements), or **updates**. An update must revise the same decision or fact; a newer date alone is not enough. If the connection is plausible but unsupported, use it only as a temporary search lead. Store generated links separately from the original notes.
+4. Code builds edges from explicit links, structured note references, and rules tied to identifiers and evidence. Store a typed relationship (**same thing**, **builds on**, **updates**) only when supported by an explicit relationship or a deterministic rule, with references to both sides. An update requires a revision to the same decision or fact, not just a newer date. If code cannot establish the relationship, leave the edge untyped or use it only as a search lead. Store generated links separately from the original notes.
 
 ### Query paths
 
@@ -54,7 +55,12 @@ passage 91 → note ID + heading/range + source revision
 
 A lookup for `rust` should not walk the vault. Walk the references first, deduplicate keys and passages, cap the number of hops and candidates, then read the selected source passages. Start with one hop by default; deeper requests can spend a larger budget. Follow useful Obsidian links and backlinks across folders even if the destination never mentions the original key. Cite the source passages, not the index entries. Use code for exact operations like counts or inventory, and report insufficient evidence instead of inventing an answer.
 
-For deep recall, the proposed fallback is recursive folder navigation. A small local model can prune branches using folder and file summaries. The keyword index and backlinks can recover promising branches the navigator skipped. A stronger local model reads the selected notes. Merge findings bottom-up while retaining original passages, coverage and disagreements. Summaries are routing aids, not the source of truth.
+### Code-driven retrieval and the information branch
+
+1. **Code builds the first evidence batch.** Normalize the query, resolve keys and aliases, apply any CTX preference, and traverse the index. Code ranks candidates, reads the original passages, and records how it reached them. Deeper search widens the same traversal or uses the folder inventory. No model navigates the graph or chooses the next file.
+2. **The model decides only how much it needs.** Given the question, gathered evidence, and coverage, it either returns a summary or asks for a bounded amount of additional evidence. For example, a response can request `MORE(6)` or return `SUMMARY(text)`. It does not supply queries, keys, paths, rankings, or links. Code validates the request, clamps the batch size, and selects the next unseen passages under fixed limits for time, expansion rounds, and sources.
+3. **Stop when done or out of evidence.** On a summary, exhausted index, or reached limit, code stops traversal. The model summarizes only the supplied passages, and Solus reports any gaps. Exact counts and simple lookups can return directly from code without a model.
+4. **Code attaches a small information-branch link.** Show the answer followed by a compact link, such as `[Evidence ↗]`. It opens the local retrieval trace: starting keys, followed edges, final passages with links to their Obsidian locations, and any coverage gaps. Code generates it from the actual trace and validated source references; the model cannot invent or edit it. Exact URI and UI format are open.
 
 ## CTX boundary
 
@@ -64,7 +70,7 @@ Keep terminal output, window contents, and desktop snapshots out of default reca
 
 ## First milestone
 
-Build a small, offline loop: tell Solus a project decision, see it saved with a source in its own folder, index it, switch back to that project with CTX, and ask where I left off. Get useful deterministic retrieval working before adding a model to navigation.
+Build a small, offline loop: tell Solus a project decision, see it saved with a source in its own folder, index it, switch back to that project with CTX, and ask where I left off. Get deterministic retrieval and the evidence link working first. Then add the two model outcomes: request more evidence or summarize.
 
 Use a synthetic Obsidian vault so the same tests can run against the old and new implementations without private notes:
 
@@ -72,6 +78,7 @@ Use a synthetic Obsidian vault so the same tests can run against the old and new
 - Summarize every note in a course folder with citations beside the claims. Count courses supported by folders separately from explicit completion records.
 - Reindex a renamed, edited, or deleted note. Confirm obsolete references disappear and valid links survive or are rebuilt.
 - Test an unanswerable question and a partially indexed folder. Both should report the right gap.
+- Stub the model to request more evidence, then summarize. Confirm code alone chooses the next passages, enforces the budget, and attaches an information-branch link that opens the actual trace. Also test a model that keeps asking for more after the budget is exhausted.
 - Confirm corrections win, forgotten memories stay forgotten, and the scan and query leave original notes untouched.
 
-Compare source coverage, claim support, and lookup time against a simpler keyword-only baseline. Measure candidate selection separately from model-reading time. Add more expensive reasoning only where it improves results.
+Compare source coverage, claim support, and lookup time against a simpler keyword-only baseline. Measure candidate selection separately from model-reading time. Measure whether extra evidence batches improve summaries enough to justify their time.
