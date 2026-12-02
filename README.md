@@ -32,7 +32,7 @@ Rules automatically retain clear first-person statements, e.g. “We decided to 
 
 The index recognizes Obsidian wikilinks/backlinks, standard internal Markdown links, frontmatter aliases, and explicit frontmatter relationships such as `solus-builds-on: "[[Other Note]]"` or `solus-related: "key:rust/borrowing"`. It does not guess unsupported typed relationships. Source revisions are rechecked when passages are read. Code validates model citation IDs, but this does not independently verify that the model interpreted each passage correctly.
 
-`ctx solus` works when the wrapper is on PATH. Standalone Solus reads the current workspace hint without invoking a command that can mutate CTX state. The hint only ranks configured sources and can be overridden with `--context`. The filesystem boundary uses Landlock or a verified read-only bubblewrap mount. It fails closed if neither can enforce the boundary.
+`ctx solus` works when the wrapper is on PATH. Standalone Solus reads the current workspace hint without invoking a command that can mutate CTX state. The hint only ranks configured sources and can be overridden with `--context`. The filesystem boundary uses Landlock or a verified read-only bubblewrap mount. The bubblewrap fallback is rejected if the host retains any writable mount outside the state folder. Solus fails closed if neither route enforces the boundary.
 
 ```sh
 python3 -B -m unittest discover -s tests -v
