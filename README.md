@@ -9,7 +9,8 @@ Solus is a local second brain. It should help me recall and organize what I alre
 - **Keep all persistent Solus data in Obsidian.** Solus can write only inside one explicitly designated folder of its own. Every other vault location is read-only to Solus.
 - **Remember important things automatically.** Don’t require approval for each memory. Save decisions, standing preferences, corrections, and facts that will matter later. Start with explicit, code-detectable signals for deciding what to retain; a generated summary is never the source of a new fact. Keep one-off requests, current activity, and unsettled ideas temporary unless they become useful on their own.
 - **Build recall offline.** Scan approved vault roots recursively on a schedule. Keep a persistent lookup map so a key can jump directly to data and to other keys. Read the original passages only after choosing what to inspect.
-- **Code gathers the evidence and builds the links.** The local model has two jobs: decide whether it needs more evidence and how much, or summarize the evidence it already has. It never picks the sources or generates the source links.
+- **Code gathers the evidence and builds the links.** The local model has two jobs: decide how much evidence it needs and write the advisory response (summary and optional suggestions). It never picks the sources or generates the source links.
+- **Only report and suggest.** Solus reports grounded summaries and can suggest new ideas or solutions. It cannot carry them out.
 - **Use CTX.** CTX owns workspace switching, KDE desktops, tmux sessions, and its own coding approvals. Solus uses the active workspace as a cue for recall, not as proof, a requirement, or permission.
 
 ## Storage and permissions
@@ -66,9 +67,15 @@ A lookup for `rust` should not walk the vault. Walk the references first, dedupl
 ### Code-driven retrieval and the information branch
 
 1. **Code builds the first evidence batch.** Normalize the query, resolve keys and aliases, apply any CTX preference, and traverse the index. Code ranks candidates, reads the original passages, and records how it reached them. Deeper search widens the same traversal or uses the folder inventory. No model navigates the graph or chooses the next file.
-2. **The model decides only how much it needs.** Given the question, gathered evidence, and coverage, it either returns a summary or asks for a bounded amount of additional evidence. For example, a response can request `MORE(6)` or return `SUMMARY(text)`. It does not supply queries, keys, paths, rankings, or links. Code validates the request, clamps the batch size, and selects the next unseen passages under fixed limits for time, expansion rounds, and sources.
-3. **Stop when done or out of evidence.** On a summary, exhausted index, or reached limit, code stops traversal. The model summarizes only the supplied passages, and Solus reports any gaps. Exact counts and simple lookups can return directly from code without a model.
+2. **The model decides only how much it needs.** Given the question, gathered evidence, and coverage, it either asks for a bounded amount of additional evidence or returns an advisory response. For example: `MORE(6)` or `REPORT(summary, suggestions)`. It does not supply queries, keys, paths, rankings, or links. Code validates the request, clamps the batch size, and selects the next unseen passages under fixed limits for time, expansion rounds, and sources.
+3. **Stop when done or out of evidence.** On a report, exhausted index, or reached limit, code stops traversal. The model summarizes only the supplied passages, labels any suggestions separately, and reports gaps. Exact counts and simple lookups can return directly from code without a model.
 4. **Code attaches a small information-branch link.** Show the answer followed by a compact link, such as `[Evidence ↗]`. It opens the local retrieval trace: starting keys, followed edges, final passages with links to their Obsidian locations, and any coverage gaps. Code generates it from the actual trace and validated source references; the model cannot invent or edit it. Exact URI and UI format are open.
+
+## What Solus can do
+
+The user-facing result is a **summary** of the retrieved evidence, an optional set of **suggested ideas or solutions**, and a small, code-built evidence link. A suggestion can go beyond what is written in the notes, but it must be identifiable as a proposal, not reported as a fact, a saved decision, or completed work. Do not promote a model-generated suggestion into memory as if the user said or chose it.
+
+Solus does not execute suggestions, run commands on the user’s behalf, control apps, send messages, change external systems, or delegate those actions. The user decides what to do. Scheduled indexing and automatic memory management are internal maintenance and stay within the one writable Obsidian folder.
 
 ## CTX boundary
 
@@ -78,7 +85,7 @@ Keep terminal output, window contents, and desktop snapshots out of default reca
 
 ## First milestone
 
-Build a small, offline loop: tell Solus a project decision, see it saved with a source in its own folder, index it, switch back to that project with CTX, and ask where I left off. Get deterministic retrieval and the evidence link working first. Then add the two model outcomes: request more evidence or summarize.
+Build a small, offline loop: tell Solus a project decision, see it saved with a source in its own folder, index it, switch back to that project with CTX, and ask where I left off. Get deterministic retrieval and the evidence link working first. Then add the two model outcomes: request more evidence or report a summary with optional suggestions.
 
 Use a synthetic Obsidian vault so the same tests can run against the old and new implementations without private notes:
 
@@ -87,6 +94,7 @@ Use a synthetic Obsidian vault so the same tests can run against the old and new
 - Reindex a renamed, edited, or deleted note. Confirm obsolete references disappear and valid links survive or are rebuilt.
 - Test an unanswerable question and a partially indexed folder. Both should report the right gap.
 - Stub the model to request more evidence, then summarize. Confirm code alone chooses the next passages, enforces the budget, and attaches an information-branch link that opens the actual trace. Also test a model that keeps asking for more after the budget is exhausted.
+- Confirm suggestions are marked as proposals, cannot invoke actions, and do not become facts or decisions in memory on their own.
 - Confirm corrections win and forgotten memories stay forgotten. Verify that the scan and query leave source files byte-for-byte unchanged, refuse writes through path traversal or symlinks, and create no persistent Solus files outside its designated folder.
 
 Compare source coverage, claim support, and lookup time against a simpler keyword-only baseline. Measure candidate selection separately from model-reading time. Measure whether extra evidence batches improve summaries enough to justify their time.
