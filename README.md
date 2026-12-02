@@ -6,11 +6,19 @@ Solus is a local second brain. It should help me recall and organize what I alre
 
 ## Decisions so far
 
-- **Keep the original notes intact.** Obsidian notes are the source material. Solus can write its own memories and links in an approved, separate folder in Obsidian. No silent edits to the original vault notes.
+- **Keep all persistent Solus data in Obsidian.** Solus can write only inside one explicitly designated folder of its own. Every other vault location is read-only to Solus.
 - **Remember important things automatically.** Don’t require approval for each memory. Save decisions, standing preferences, corrections, and facts that will matter later. Start with explicit, code-detectable signals for deciding what to retain; a generated summary is never the source of a new fact. Keep one-off requests, current activity, and unsettled ideas temporary unless they become useful on their own.
 - **Build recall offline.** Scan approved vault roots recursively on a schedule. Keep a persistent lookup map so a key can jump directly to data and to other keys. Read the original passages only after choosing what to inspect.
 - **Code gathers the evidence and builds the links.** The local model has two jobs: decide whether it needs more evidence and how much, or summarize the evidence it already has. It never picks the sources or generates the source links.
 - **Use CTX.** CTX owns workspace switching, KDE desktops, tmux sessions, and its own coding approvals. Solus uses the active workspace as a cue for recall, not as proof, a requirement, or permission.
+
+## Storage and permissions
+
+Choose one folder inside an approved Obsidian vault as the only writable location for Solus. The folder holds its saved memories, generated links, rebuildable index, configuration, and any evidence traces or logs it keeps. No second database, persistent cache, or log directory outside Obsidian. In-flight work can stay in memory.
+
+Source notes and attachments outside this folder remain read-only. Solus cannot create, edit, move, or delete them, including to fix broken links. Enforce the boundary at the filesystem level, not just in the model prompt. Writes, including temporary files used for atomic updates, stay inside the approved folder; traversal and symlinks cannot redirect a write outside it.
+
+The indexer reads approved sources and Solus’s saved memories. Exclude its own indexes, traces, and logs from source ingestion so they do not feed back into recall as independent evidence.
 
 ## What a memory is
 
@@ -66,7 +74,7 @@ A lookup for `rust` should not walk the vault. Walk the references first, dedupl
 
 Use the active context from [CTX’s extension interface](https://github.com/UltDstroyer/ctx-switcher/blob/main/docs/EXTENSIONS.md) for `ctx solus` when available. Standalone Solus can ask CTX for the active slug through `ctx current`. Map a slug only to explicitly configured sources and prefer those in retrieval; allow an explicit override and work normally with no CTX session. Show which context influenced the answer.
 
-Keep terminal output, window contents, and desktop snapshots out of default recall. Solus does not replicate workspace switching or gain access merely because a context is active. Coding requests may go through `ctx agent` under its existing approval rules. Voice, coding execution, self-modification, and custom model training are outside the initial recall milestone.
+Keep terminal output, window contents, and desktop snapshots out of default recall. Solus reads the active CTX slug; it does not switch workspaces, gain access to data based on the slug alone, or delegate writes outside its folder. CTX’s coding and desktop controls are separate. Voice, coding execution, self-modification, and custom model training are outside the initial recall milestone.
 
 ## First milestone
 
@@ -79,6 +87,6 @@ Use a synthetic Obsidian vault so the same tests can run against the old and new
 - Reindex a renamed, edited, or deleted note. Confirm obsolete references disappear and valid links survive or are rebuilt.
 - Test an unanswerable question and a partially indexed folder. Both should report the right gap.
 - Stub the model to request more evidence, then summarize. Confirm code alone chooses the next passages, enforces the budget, and attaches an information-branch link that opens the actual trace. Also test a model that keeps asking for more after the budget is exhausted.
-- Confirm corrections win, forgotten memories stay forgotten, and the scan and query leave original notes untouched.
+- Confirm corrections win and forgotten memories stay forgotten. Verify that the scan and query leave source files byte-for-byte unchanged, refuse writes through path traversal or symlinks, and create no persistent Solus files outside its designated folder.
 
 Compare source coverage, claim support, and lookup time against a simpler keyword-only baseline. Measure candidate selection separately from model-reading time. Measure whether extra evidence batches improve summaries enough to justify their time.
