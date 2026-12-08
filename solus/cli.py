@@ -355,6 +355,8 @@ def parser():
     bind.add_argument("folder")
     evidence = commands.add_parser("evidence", help="show the code-built trace for an answer")
     evidence.add_argument("id")
+    from . import academic
+    academic.add_parser(commands)
     return p
 
 
@@ -431,6 +433,10 @@ def main(argv=None):
                     print(json.dumps(report, ensure_ascii=False))
                 else:
                     display(report)
+            elif command == "academic":
+                from . import academic
+                value = academic.dispatch(store, conf, args, ask, sys.stdin)
+                print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
             elif command == "chat":
                 chat_loop(store, conf, args)
             elif command == "evidence":

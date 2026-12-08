@@ -136,3 +136,7 @@ Use a synthetic Obsidian vault to test the new implementation without private no
 - Confirm corrections win and forgotten memories stay forgotten. Verify that the scan and query leave source files byte-for-byte unchanged, refuse writes through path traversal or symlinks, and create no persistent Solus files outside its designated folder.
 
 Compare source coverage, claim support, and lookup time against a new, simple keyword-only baseline. Measure candidate selection separately from model-reading time. Measure whether extra evidence batches improve summaries enough to justify their time.
+
+## Experimental academic predictions
+
+See [Academic forecasting](docs/academic.md) for grade import, profiles, dated forecasts, outcomes, and chronological testing.
