@@ -110,7 +110,7 @@ def main():
         with (open(args.journal, "x", encoding="utf-8") if args.journal else nullcontext()) as journal:
             def checkpoint(row):
                 if journal is not None:
-                    journal.write(json.dumps(row, allow_nan=False) + "\\n")
+                    journal.write(json.dumps(row, allow_nan=False) + "\n")
                     journal.flush()
                     os.fsync(journal.fileno())
             result = evaluate(json.loads(raw), model, args.timeout,
