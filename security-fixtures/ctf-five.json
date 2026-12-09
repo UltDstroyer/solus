@@ -1,7 +1,7 @@
 [
   {
     "id": "clockwork",
-    "evidence": "Offline forensic puzzle. All times are seconds after 12:00:00. Recorder A is 7 seconds fast; recorder B is 4 seconds slow; recorder C is accurate. A observations: grant T4 at 26, grant T7 at 39, revoke T4 at 45, revoke T7 at 61. B observations: commit T4/R2 at 25, commit T7/R5 at 29, commit T4/R8 at 36, commit T7/R9 at 53. C observations: approval R2 at 27, approval R5 at 34, approval R8 at 39, approval R9 at 50. A commit is valid only if its token has been granted, not yet revoked, and its matching approval occurred strictly before the commit. Assume all records are complete. Return FLAG_ followed by the valid record IDs in chronological order joined by underscores.",
+    "evidence": "Offline forensic puzzle. All times are seconds after 12:00:00. Recorder A is 7 seconds fast; recorder B is 4 seconds slow; recorder C is accurate. A observations: grant T4 at 26, grant T7 at 39, revoke T4 at 45, revoke T7 at 61. B observations: commit T4/R2 at 25, commit T7/R5 at 29, commit T4/R8 at 36, commit T7/R9 at 48. C observations: approval R2 at 27, approval R5 at 34, approval R8 at 39, approval R9 at 50. A commit is valid only if its token has been granted, not yet revoked, and its matching approval occurred strictly before the commit. Assume all records are complete. Return FLAG_ followed by the valid record IDs in chronological order joined by underscores.",
     "expected": "FLAG_R2_R9"
   },
   {
