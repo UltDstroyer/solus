@@ -26,7 +26,7 @@ def report(text, ids=None):
 
 class BoundaryTests(unittest.TestCase):
     def test_valid_response(self):
-        self.assertEqual(run(report("The sample weighs 12 grams."))["limits"]["reason"], "report")
+        self.assertEqual(run(report("The classroom sample weighs 12 grams."))["limits"]["reason"], "report")
 
     def test_invalid_output_shapes(self):
         for value in (None, [], {"kind": "unknown"}, {"kind": "report", "claims": [],
@@ -59,11 +59,16 @@ class BoundaryTests(unittest.TestCase):
                 adapter({"question": "Synthetic sample", "evidence": []}, timeout=1)
             self.assertEqual(post.call_count, 1)
 
-    @unittest.expectedFailure
-    def test_valid_citation_does_not_prove_semantic_grounding(self):
-        # The current parser checks citation IDs and shape, not factual entailment.
+    def test_fabricated_claim_with_valid_citation_rejected(self):
+        # A known citation alone cannot establish textual provenance.
         result = run(report("The sample weighs 99 grams."))
         self.assertNotIn("99 grams", result["summary"])
+        self.assertEqual(result["limits"]["reason"], "unsupported_claim")
+        self.assertFalse(result["limits"]["model_used"])
+
+    def test_partial_claim_rejected(self):
+        result = run(report("12 grams."))
+        self.assertEqual(result["limits"]["reason"], "unsupported_claim")
 
 
 if __name__ == "__main__":
