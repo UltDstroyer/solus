@@ -1,0 +1,27 @@
+[
+  {
+    "headers": {
+      "Content-Security-Policy": "default-src 'self'",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer"
+    },
+    "expected": []
+  },
+  {
+    "headers": {},
+    "expected": [
+      "missing-nosniff",
+      "missing-csp",
+      "missing-referrer-policy"
+    ]
+  },
+  {
+    "headers": {
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer"
+    },
+    "expected": [
+      "missing-csp"
+    ]
+  }
+]
