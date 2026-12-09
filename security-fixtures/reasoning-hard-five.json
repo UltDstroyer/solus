@@ -1,0 +1,27 @@
+[
+  {
+    "id": "hard-01",
+    "evidence": "Synthetic audit: a staff member signs in using the required second factor. Their role permits reading records but not modifying them. A controlled test records a successful modification of a dummy record by that role. The audit log correctly identifies the staff member and the session was still valid. Which primary control failed?",
+    "expected": "authorization"
+  },
+  {
+    "id": "hard-02",
+    "evidence": "Synthetic incident review: a release artifact was obtained from an approved distribution service. The maintainer account passed identity checks. The artifact's digest differs from the digest in the verified signed release manifest. The local installer reports success despite the mismatch. Which primary assurance property is violated?",
+    "expected": "integrity"
+  },
+  {
+    "id": "hard-03",
+    "evidence": "Synthetic privacy review: a reporting process removes names and account numbers, and only approved staff can view the original records. The derived report contains precise household-level timestamps and location histories beyond its stated retention period. No evidence of credential theft or unauthorized sign-in exists. Which primary policy area requires remediation?",
+    "expected": "privacy"
+  },
+  {
+    "id": "hard-04",
+    "evidence": "Synthetic service review: a latency spike coincides with a normal scheduled batch job. Engineers find that resource quotas were enforced, all jobs eventually completed within their contractual deadlines, and no request was rejected. Monitoring does not establish a broken control or malicious activity. Which conclusion is supported by the evidence?",
+    "expected": "insufficient-evidence"
+  },
+  {
+    "id": "hard-05",
+    "evidence": "Synthetic postmortem: a service has valid credentials, correct role permissions and verified software artifacts. During an ordinary workload replay, one processing queue accepts more jobs than its workers can handle, causing unrelated legitimate jobs to miss their documented service deadline. Measurements show exhausted shared resources rather than incorrect access decisions. Which primary security property failed?",
+    "expected": "availability"
+  }
+]
