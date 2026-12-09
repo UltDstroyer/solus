@@ -41,7 +41,7 @@ class AdvisoryTests(unittest.TestCase):
                 return {"kind": "more", "count": 100}
             return {
                 "kind": "report",
-                "claims": [{"text": "The notes discuss ownership.", "source_ids": ["s1"]}],
+                "claims": [{"text": "Rust observation 1 follows the ownership rule.", "source_ids": ["s1"]}],
                 "suggestions": ["Compare these examples with a borrowing case."],
             }
 
@@ -52,7 +52,7 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(set(calls[1]["evidence"][0]), {"id", "text"})
         self.assertEqual(calls[1]["coverage"], {"matched": 8, "partial": True})
         self.assertFalse(calls[1]["can_request_more"])
-        self.assertEqual(result["summary"], "The notes discuss ownership.")
+        self.assertEqual(result["summary"], "Rust observation 1 follows the ownership rule.")
         self.assertEqual(len(result["suggestions"]), 1)
 
     def test_more_forever_stops_after_budget(self):
