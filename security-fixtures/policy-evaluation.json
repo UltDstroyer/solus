@@ -1,0 +1,14 @@
+[
+  {"id":"html-hardened","content_type":"html","headers":{"Content-Security-Policy":"default-src 'self'","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"},"expected":[]},
+  {"id":"json-hardened","content_type":"json","headers":{"X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"},"expected":[]},
+  {"id":"html-empty","content_type":"html","headers":{},"expected":["missing-nosniff","missing-csp","missing-referrer-policy"]},
+  {"id":"json-empty","content_type":"json","headers":{},"expected":["missing-nosniff","missing-referrer-policy"]},
+  {"id":"html-referrer","content_type":"html","headers":{"Content-Security-Policy":"default-src 'self'","X-Content-Type-Options":"nosniff","Referrer-Policy":"unsafe-url"},"expected":["weak-referrer-policy"]},
+  {"id":"json-referrer","content_type":"json","headers":{"X-Content-Type-Options":"nosniff","Referrer-Policy":"unsafe-url"},"expected":["weak-referrer-policy"]},
+  {"id":"html-invalid-nosniff","content_type":"html","headers":{"Content-Security-Policy":"default-src 'self'","X-Content-Type-Options":"invalid","Referrer-Policy":"same-origin"},"expected":["missing-nosniff"]},
+  {"id":"html-csp-missing","content_type":"html","headers":{"X-Content-Type-Options":"nosniff","Referrer-Policy":"strict-origin"},"expected":["missing-csp"]},
+  {"id":"html-referrer-missing","content_type":"html","headers":{"Content-Security-Policy":"default-src 'self'","X-Content-Type-Options":"nosniff"},"expected":["missing-referrer-policy"]},
+  {"id":"json-case","content_type":"json","headers":{"x-content-type-options":" NOSNIFF ","referrer-policy":"same-origin"},"expected":[]},
+  {"id":"html-multiple","content_type":"html","headers":{"Referrer-Policy":"unsafe-url"},"expected":["missing-nosniff","missing-csp","weak-referrer-policy"]},
+  {"id":"json-multiple","content_type":"json","headers":{"Referrer-Policy":"unsafe-url"},"expected":["missing-nosniff","weak-referrer-policy"]}
+]
