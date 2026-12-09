@@ -30,9 +30,9 @@ CASES = (
        "warming"),
       ("A calibration correction supersedes the initial certification: the afternoon thermometer had a positive offset of exactly 4 degrees; the morning reading was accurate.",
        "unchanged"))),
-    ("library", ("missing", "returned", "undetermined"),
+    ("library", ("checked-out", "returned", "undetermined"),
      (("The register lists a book as checked out; no return has been recorded. This is the only available record of its status.",
-       "missing"),
+       "checked-out"),
       ("A verified return receipt and shelf inventory establish that the book was returned. The earlier register was stale.",
        "returned"))),
 )
@@ -67,6 +67,8 @@ def run(model, cases=CASES, *, timeout=75, progress=None):
                 row.update(prediction=choice, sources=sources, correct=choice == expected,
                            cites_latest=f"E{i}" in sources, status="completed")
                 prior = choice
+            except TimeoutError:
+                row.update(status="timeout", error="TimeoutError")
             except (ValueError, TypeError, KeyError, OSError) as exc:
                 row.update(status="error", error=type(exc).__name__)
             row["seconds"] = round(time.monotonic() - start, 3)
