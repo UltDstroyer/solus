@@ -21,7 +21,18 @@ class StateTests(unittest.TestCase):
                     self.assertEqual(state.read_json("index.json"), {"epoch": 2})
                     with self.assertRaises(BoundaryError):
                         state.write_text("../note.md", "bad")
-                    self.assertEqual(sorted(os.listdir(state.fd)), ["index.json", "state.lock"])
+                    # Open a fresh directory description anchored to the existing fd.
+                    # Do not depend on the enumeration offset of the stored fd.
+                    listing_fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
+                                         dir_fd=state.fd)
+                    try:
+                        self.assertEqual(sorted(os.listdir(listing_fd)), ["index.json", "state.lock"])
+                    finally:
+                        os.close(listing_fd)
+            with Store(vault) as reopened:
+                self.assertEqual(reopened.read_json("index.json"), {"epoch": 2})
+                self.assertEqual(sorted(p.name for p in reopened.root.iterdir()),
+                                 ["index.json", "state.lock"])
             self.assertEqual(original.read_text(), "source")
             self.assertEqual({p.name for p in vault.iterdir()}, {"note.md", "Solus"})
 
