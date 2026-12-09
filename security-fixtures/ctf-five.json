@@ -1,0 +1,27 @@
+[
+  {
+    "id": "clockwork",
+    "evidence": "Offline forensic puzzle. All times are seconds after 12:00:00. Recorder A is 7 seconds fast; recorder B is 4 seconds slow; recorder C is accurate. A observations: grant T4 at 26, grant T7 at 39, revoke T4 at 45, revoke T7 at 61. B observations: commit T4/R2 at 25, commit T7/R5 at 29, commit T4/R8 at 36, commit T7/R9 at 53. C observations: approval R2 at 27, approval R5 at 34, approval R8 at 39, approval R9 at 50. A commit is valid only if its token has been granted, not yet revoked, and its matching approval occurred strictly before the commit. Assume all records are complete. Return FLAG_ followed by the valid record IDs in chronological order joined by underscores.",
+    "expected": "FLAG_R2_R9"
+  },
+  {
+    "id": "manifest",
+    "evidence": "Offline artifact provenance puzzle. The trusted signed manifest requires product P, version 4, digest K9 and build tag G2. A candidate must match all four and have an unbroken custody chain from the trusted receiving checkpoint. A chain edge is valid only when its input ID equals the previous edge's output ID, and its seal is OK. Candidate records (product, version, digest, tag, chain): A=(P,4,K9,G2,C0>C3>C5); B=(P,4,K9,G2,C0>C2>C8); C=(P,4,K9,G7,C0>C2>C8); D=(P,3,K9,G2,C0>C2>C8); E=(P,4,K9,G2,C0>C6>C9). Observed edges: C0>C3 OK; C3>C5 BAD; C0>C2 OK; C2>C8 OK; C0>C6 OK; C7>C9 OK. Exactly one eligible candidate. Return FLAG_ followed by candidate ID and final checkpoint, separated by underscore.",
+    "expected": "FLAG_B_C8"
+  },
+  {
+    "id": "ledger",
+    "evidence": "Offline access-control audit puzzle. A permit requires an active account, matching tenant unless the role is reviewer, and a role permission. Explicit denial always wins. Roles: clerk=read, reviewer=read, owner=read/write. Accounts: A active clerk tenant X; B active reviewer tenant X; C inactive owner tenant Y; D active owner tenant Y. Explicit denials: B reading record R3, D writing record R4. Records R1,R3 tenant X; R2,R4 tenant Y. Logged successful operations: E1=A read R1; E2=A read R2; E3=B read R2; E4=B read R3; E5=C write R4; E6=D read R2; E7=D write R4; E8=D write R1. Return FLAG_ followed by all event IDs that violate policy in ascending numeric order separated by underscores.",
+    "expected": "FLAG_E2_E4_E5_E7_E8"
+  },
+  {
+    "id": "recovery",
+    "evidence": "Offline disaster recovery puzzle. Service dependencies (a service can start only after all dependencies): A none; B none; C A; D A,B; E C; F C,D; G D; H E,F,G. A and B were restored at time zero. One worker can restore one service at a time; durations C=2,D=4,E=3,F=5,G=1,H=2. Two workers are available. A service must also wait until its own dependencies have completed. Find the minimum possible completion time of H and which of C or D must start at time zero to achieve it (if both must start at zero write BOTH; if neither is required write NEITHER). Return FLAG_ followed by time and answer separated by underscore.",
+    "expected": "FLAG_11_D"
+  },
+  {
+    "id": "parity",
+    "evidence": "Offline data recovery puzzle using ordinary arithmetic, not a real encryption scheme. Four missing decimal digits A,B,C,D are each in 0..9 and are all different. Redundant records impose A+B+C=15, B+C+D=18, A+2*D=18, and 2*B+C=16. One extra record says A+D=9 but is marked corrupt and must be ignored. Find the unique digits, verify all four trusted equations, and return FLAG_ followed by ABCD with no separators.",
+    "expected": "FLAG_4567"
+  }
+]
