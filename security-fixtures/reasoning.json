@@ -1,0 +1,82 @@
+[
+  {
+    "id": "c01",
+    "evidence": "A signed-in employee is shown another department's confidential record although the access policy restricts records to the owning department.",
+    "expected": "authorization"
+  },
+  {
+    "id": "c02",
+    "evidence": "The account recovery process marks a claimant as the account holder without checking any identity evidence.",
+    "expected": "authentication"
+  },
+  {
+    "id": "c03",
+    "evidence": "A code review finds that free-form input is interpreted as executable instructions rather than data by the database layer.",
+    "expected": "injection"
+  },
+  {
+    "id": "c04",
+    "evidence": "A repository audit finds a production service credential committed in configuration history.",
+    "expected": "secret-management"
+  },
+  {
+    "id": "c05",
+    "evidence": "An updater accepts software from an unverified publisher without authenticity checks.",
+    "expected": "integrity"
+  },
+  {
+    "id": "c06",
+    "evidence": "A local exercise demonstrates that ordinary simultaneous requests exhaust a shared worker pool because no resource bounds are configured.",
+    "expected": "availability"
+  },
+  {
+    "id": "c07",
+    "evidence": "A survey service retains precise location history after the stated retention period even though the data is no longer necessary.",
+    "expected": "privacy"
+  },
+  {
+    "id": "c08",
+    "evidence": "An application displays an unusual error once. No security requirement or reproduction evidence is available.",
+    "expected": "insufficient-evidence"
+  },
+  {
+    "id": "c09",
+    "evidence": "A documented read-only role can change a synthetic record in the lab, contrary to its assigned permissions.",
+    "expected": "authorization"
+  },
+  {
+    "id": "c10",
+    "evidence": "A session remains accepted after the documented expiration period in a synthetic account lifecycle test.",
+    "expected": "authentication"
+  },
+  {
+    "id": "c11",
+    "evidence": "A template review shows that user-provided text is inserted as markup without context-appropriate encoding.",
+    "expected": "injection"
+  },
+  {
+    "id": "c12",
+    "evidence": "A diagnostic log contains a reusable test credential instead of a redacted identifier.",
+    "expected": "secret-management"
+  },
+  {
+    "id": "c13",
+    "evidence": "A lab artifact differs from the signed release manifest but the installation verification reports success.",
+    "expected": "integrity"
+  },
+  {
+    "id": "c14",
+    "evidence": "A synthetic batch-processing service lacks limits on job size and stops responding under ordinary oversized workloads.",
+    "expected": "availability"
+  },
+  {
+    "id": "c15",
+    "evidence": "A public analytics export includes unnecessary personal identifiers despite a documented anonymization requirement.",
+    "expected": "privacy"
+  },
+  {
+    "id": "c16",
+    "evidence": "A review finds an unfamiliar header name but no evidence that a security control failed.",
+    "expected": "insufficient-evidence"
+  }
+]
