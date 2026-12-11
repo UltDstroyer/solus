@@ -177,6 +177,9 @@ def infer_mode(question, collection=None):
             or re.search(r"\b(?:what|which|list|show|all)\b.*\b(?:courses?|classes)\b.*\b(?:taken|take|took|completed|enrolled|attended|studied|had)\b", q)
             or re.fullmatch(r"(?:list|show)(?: me)? (?:all )?(?:my )?(?:courses|classes)[?.!]*", q)):
         return "count"
+    if (len(index._course_keys(q)) == 1
+            and re.search(r"\b(?:learn|learned|learnt|covered|cover|topics|material|studied|study)\b", q)):
+        return "cover"
     if (re.search(r"\b(?:summari[sz]e|summary|study guide|review)\b", q)
             and (re.search(r"\b(?:course|folder|directory|collection)\b", q)
                  or index.COURSE.search(q))):
@@ -233,7 +236,7 @@ def course_inventory(data, verify):
             if any(item["course"] == code and item["source"] == pid
                    for item in file.get("completion", [])):
                 groups.setdefault(("completion", None), []).append(row)
-        found, terms, folder, complete = [], set(), False, False
+        found, terms, folder, complete, self_reported = [], set(), False, False, False
         for (kind, term), candidates in groups.items():
             for row in candidates:
                 checked += 1
@@ -248,10 +251,12 @@ def course_inventory(data, verify):
                         terms.add(term)
                 else:
                     complete = True
+                    self_reported |= data["files"][row["file"]].get("kind") == "memory"
                 break
         if found:
             courses.append({"course": code, "folder_evidence": folder,
-                            "explicit_completion": complete, "terms": sorted(terms),
+                            "explicit_completion": complete, "self_reported_completion": self_reported,
+                            "terms": sorted(terms),
                             "sources": list(dict.fromkeys(found))})
     return {"taken": sum(x["folder_evidence"] for x in courses),
             "completed": sum(x["explicit_completion"] for x in courses),
@@ -328,7 +333,8 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
         for item in count["courses"]:
             code = re.sub(r"([a-z]+)(\d)", r"\1 \2", item["course"]).upper()
             term = ", ".join(item["terms"]) or "term unknown"
-            status = "explicit completion" if item["explicit_completion"] else "completion unverified"
+            status = ("self-reported completion" if item["self_reported_completion"] else
+                      "explicit completion" if item["explicit_completion"] else "completion unverified")
             summary += f"\n- {code}: {term} ({status})"
         summary += "\nNote folders support coursework, not a complete enrollment or transcript record."
         if failures or coverage.get("errors"):
@@ -474,7 +480,62 @@ def scan_loop(store, conf, stop=None):
             break
 
 
+def course_label(code):
+    return re.sub(r"([a-z]+)(\d)", r"\1 \2", code).upper()
+
+
+class ChatSession:
+    """Bounded in-memory context; only explicit user confirmation writes memories."""
+
+    def __init__(self):
+        self.courses = []
+        self.pending = []
+        self.last_course_question = None
+
+    def respond(self, store, conf, question, *, context=None, learn=True):
+        q = question.strip().casefold().rstrip(".!?")
+        if self.pending:
+            pending, self.pending = self.pending, []
+            if q in {"yes", "confirm", "yes, confirm"}:
+                if not learn:
+                    print("Memory is disabled. No completion records were saved.")
+                    return
+                with store.lock():
+                    saved = []
+                    for code in pending:
+                        saved.extend(memory.capture(store, "I completed " + course_label(code) + ".",
+                                                    explicit=True))
+                    refresh(store, conf, scan_sources=False)
+                self.courses = []
+                print(f"Saved {len(saved)} self-reported completion records. "
+                      "Existing or previously forgotten records may be skipped.")
+                return
+            if q in {"no", "cancel"}:
+                print("Cancelled. No completion records were saved.")
+                return
+        if re.fullmatch(r"(?:mark|record|save) (?:them|those|all of them|these)(?: down)? as (?:completed|complete|done)", q):
+            if not self.courses:
+                print("List your courses first, then specify which ones you completed.")
+            elif not learn:
+                print("Memory is disabled. No completion records were saved.")
+            else:
+                self.pending = list(self.courses)
+                print("Confirm you completed every course in this list: "
+                      + ", ".join(course_label(code) for code in self.pending)
+                      + ". Reply yes to save this as your self-report, or cancel.")
+            return
+        if q in {"tell me more", "more details", "explain more", "go into more detail"} and self.last_course_question:
+            question = self.last_course_question + " Explain the specific topics in more detail."
+        report = ask(store, conf, question, context=context, learn=learn)
+        self.courses = [item["course"] for item in report.get("count", {}).get("courses", [])
+                        if item["folder_evidence"] and not item["explicit_completion"]]
+        self.last_course_question = (question[:1000] if len(index._course_keys(question)) == 1
+                                     and report.get("routing", {}).get("mode") == "cover" else None)
+        display(report)
+
+
 def chat_loop(store, conf, args):
+    session = ChatSession()
     stop = threading.Event()
     # A thread created after the write boundary is applied inherits it.
     worker = threading.Thread(target=scan_loop, args=(store, conf, stop), daemon=True)
@@ -490,7 +551,7 @@ def chat_loop(store, conf, args):
                 break
             if question:
                 try:
-                    display(ask(store, conf, question, context=args.context, learn=not args.no_learn))
+                    session.respond(store, conf, question, context=args.context, learn=not args.no_learn)
                 except (OSError, ValueError, BoundaryError) as e:
                     print(f"solus: {safe_value(str(e))}", file=sys.stderr)
     finally:
