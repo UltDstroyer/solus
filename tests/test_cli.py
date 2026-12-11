@@ -44,6 +44,38 @@ class CliTests(unittest.TestCase):
     def ask(self, *args):
         return json.loads(self.command("ask", "--json", *args))
 
+    def test_bare_launch_uses_configured_vault_and_state(self):
+        self.note("Reference.md", "# Reference\nTest evidence.\n")
+        with patch.dict(os.environ, {"SOLUS_VAULT": str(self.vault),
+                                     "SOLUS_STATE_FOLDER": "SolusNew"}):
+            self.command("setup")
+            with patch.object(cli, "chat_loop") as chat, redirect_stdout(StringIO()):
+                self.assertEqual(cli.main([]), 0)
+                self.assertEqual(chat.call_count, 1)
+                store, conf, args = chat.call_args.args
+                self.assertEqual(store.vault, self.vault.resolve())
+                self.assertEqual(store.state_name, "SolusNew")
+                self.assertEqual(conf["schema"], 1)
+            self.assertTrue((self.vault / "SolusNew" / "config.json").is_file())
+
+    def test_explicit_vault_and_state_override_environment(self):
+        with patch.dict(os.environ, {"SOLUS_VAULT": "/unused",
+                                     "SOLUS_STATE_FOLDER": "Other"}):
+            args = cli.parser().parse_args(["--vault", str(self.vault),
+                                            "--state-folder", "Solus", "chat"])
+            self.assertEqual(args.state_folder, "Solus")
+            self.assertEqual(cli.vault_path(args.vault, args.state_folder),
+                             self.vault.resolve())
+
+    def test_vault_detection_without_environment_defaults(self):
+        self.command("setup")
+        with patch.dict(os.environ, {"SOLUS_VAULT": "", "SOLUS_STATE_FOLDER": ""}), \
+             patch.object(cli.Path, "cwd", return_value=self.vault):
+            args = cli.parser().parse_args([])
+            self.assertEqual(args.state_folder, "Solus")
+            self.assertEqual(cli.vault_path(args.vault, args.state_folder),
+                             self.vault.resolve())
+
     def test_ctx_recall_memory_correction_and_forget(self):
         source = self.note("Compiler/Tokens.md", "# Tokens\nLark separates words into tokens.\n")
         self.command("setup", "--interval", "2")
