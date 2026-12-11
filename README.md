@@ -100,6 +100,36 @@ claims are marked as verbatim wording or interpretation; a matching citation
 does not establish semantic correctness. Local model failures fall back to
 excerpts with a fixed diagnostic category, without displaying raw exceptions.
 
+## Chat presentation and local controls
+
+Bare `solus` starts the terminal chat with separate You and Solus turns,
+semester-grouped course inventories, citations, suggestions and a compact
+limitations section. Type `/details` to show the previous answer with its full
+source locations and diagnostics, `/scan` to refresh the index, `/ctx` to
+show the workspace hint, and `/help` to see available chat commands. JSON
+output remains unchanged. This is a terminal interface, not a browser UI;
+answers are validated before display rather than streamed token by token.
+
+Separate user-operated controls are available from a normal shell:
+
+```sh
+solus control list
+solus control current
+solus control switch <existing-slug>
+solus control status
+solus control restart
+```
+
+Switch and restart require interactive confirmation. Restart targets only
+the CTX user service `context-switcher.service`; no sudo, arbitrary commands,
+or arbitrary service names are supported. These commands run as distinct,
+explicit shell invocations outside the advisory chat process, not as model
+tools. They can perform the ordinary local CTX lifecycle actions (including
+existing user-configured hooks), so review the confirmation. The advisory
+process retains its existing filesystem boundary and never executes the
+model's suggestions. Control output is not passed to the model or retained
+as memory. Automatic recovery of external services is not implemented.
+
 ## Clean-slate rebuild
 
 Build the new Solus from scratch. Do not reuse v1 code, modules, schemas, indexes, stored memories, configuration, or compatibility layers. Do not require the old checkout or a migration step. Start with a fresh writable Solus folder and build the new index directly from explicitly approved Obsidian source notes. Existing notes remain independent inputs, and the old checkout and its data are left untouched. CTX is a separate project that the new Solus can integrate with.
@@ -175,7 +205,7 @@ A lookup for `rust` should not walk the vault. Walk the references first, dedupl
 
 The user-facing result is a **summary** of the retrieved evidence, an optional set of **suggested ideas or solutions**, and a small, code-built evidence link. A suggestion can go beyond what is written in the notes, but it must be identifiable as a proposal, not reported as a fact, a saved decision, or completed work. Do not promote a model-generated suggestion into memory as if the user said or chose it.
 
-Solus does not execute suggestions, run commands on the user’s behalf, control apps, send messages, change external systems, or delegate those actions. The user decides what to do. Scheduled indexing and automatic memory management are internal maintenance and stay within the one writable Obsidian folder.
+The advisory chat process does not execute suggestions, run commands on the user’s behalf, control apps, send messages, change external systems, or delegate those actions. The separate, explicitly user-invoked control command is limited to the CTX operations documented above. The user decides what to do. Scheduled indexing and automatic memory management are internal maintenance and stay within the one writable Obsidian folder.
 
 ## CTX boundary
 
