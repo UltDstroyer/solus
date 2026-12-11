@@ -173,7 +173,9 @@ def infer_mode(question, collection=None):
     q = question.casefold()
     if collection:
         return "cover"
-    if re.search(r"\b(?:how many|count|number of)\b.*\b(?:courses?|classes)\b", q):
+    if (re.search(r"\b(?:how many|count|number of)\b.*\b(?:courses?|classes)\b", q)
+            or re.search(r"\b(?:what|which|list|show|all)\b.*\b(?:courses?|classes)\b.*\b(?:taken|take|took|completed|enrolled|attended|studied|had)\b", q)
+            or re.fullmatch(r"(?:list|show)(?: me)? (?:all )?(?:my )?(?:courses|classes)[?.!]*", q)):
         return "count"
     if (re.search(r"\b(?:summari[sz]e|summary|study guide|review)\b", q)
             and (re.search(r"\b(?:course|folder|directory|collection)\b", q)
@@ -184,12 +186,89 @@ def infer_mode(question, collection=None):
     return "find"
 
 
+def greeting(question):
+    q = question.casefold().strip().rstrip("!.?").strip()
+    if q in {"hi", "hello", "hey", "hi solus", "hello solus", "hey solus"}:
+        return "Hello! What would you like to work on?"
+    if q in {"thanks", "thank you", "thanks solus"}:
+        return "You're welcome."
+    return None
+
+
+def choose_mode(question, collection, model):
+    mode = infer_mode(question, collection)
+    if mode != "find":
+        return mode, "rule"
+    route = getattr(model, "route", None)
+    if callable(route):
+        try:
+            selected = advice._call_before(lambda payload, timeout: route(
+                payload["question"], timeout=timeout), {"question": question}, 12)
+            if selected in ("find", "deep"):
+                return selected, "model"
+            if selected == "count" and re.search(r"\b(?:courses?|classes)\b", question, re.I):
+                return selected, "model"
+        except Exception:
+            pass
+        return "find", "fallback"
+    return mode, "rule"
+
+
+def course_inventory(data, verify):
+    """One verified source per observed term and one for explicit completion."""
+    courses, used = [], {}
+    checked = 0
+    for code, entry in sorted(data["courses"].items()):
+        groups = {}
+        for pid in entry["sources"]:
+            row = data["passages"].get(pid)
+            if row is None:
+                continue
+            file = data["files"].get(row["file"], {})
+            if code in file.get("course_folders", []):
+                terms = [p for p in PurePosixPath(row["file"]).parts[:-1]
+                         if re.fullmatch(r"(?:spring|summer|fall|winter)[ _-]+\d{4}", p, re.I)]
+                term = terms[-1].replace("_", " ").replace("-", " ").title() if terms else None
+                groups.setdefault(("folder", term), []).append(row)
+            if any(item["course"] == code and item["source"] == pid
+                   for item in file.get("completion", [])):
+                groups.setdefault(("completion", None), []).append(row)
+        found, terms, folder, complete = [], set(), False, False
+        for (kind, term), candidates in groups.items():
+            for row in candidates:
+                checked += 1
+                verified = verify(row)
+                if verified is None:
+                    continue
+                used[row["id"]] = verified
+                found.append(row["id"])
+                if kind == "folder":
+                    folder = True
+                    if term:
+                        terms.add(term)
+                else:
+                    complete = True
+                break
+        if found:
+            courses.append({"course": code, "folder_evidence": folder,
+                            "explicit_completion": complete, "terms": sorted(terms),
+                            "sources": list(dict.fromkeys(found))})
+    return {"taken": sum(x["folder_evidence"] for x in courses),
+            "completed": sum(x["explicit_completion"] for x in courses),
+            "courses": courses}, list(used.values()), checked
+
+
 def ask(store, conf, question, context=None, mode="auto", collection=None, learn=True):
     question = question.strip()
     if not question or len(question) > 4000:
         raise ValueError("Provide a question or statement of 1–4000 characters")
     scope = scope_name(context) if context is not None else workspace_hint()
-    mode = infer_mode(question, collection) if mode == "auto" else mode
+    if mode == "auto" and not collection and (reply := greeting(question)):
+        return {"summary": reply, "suggestions": [], "used": [], "claims": [],
+                "gaps": [], "saved_memories": [], "workspace": None, "evidence": None,
+                "limits": {"reason": "conversation", "model_used": False}}
+    model = model_of(conf)
+    mode, routed_by = choose_mode(question, collection, model) if mode == "auto" else (mode, "explicit")
     with store.lock():
         added = memory.capture(store, question, scope=scope) if learn else []
         existing = store.read_json(_INDEX)
@@ -199,9 +278,11 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
         approved_memories = {row["source"] for row in memory.records(store)
                              if row["status"] == "active"}
     folder = conf["contexts"].get(scope) if scope else None
-    result = index.retrieve(data, question, scope=folder or scope,
+    # CTX is a ranking hint, not a constraint. Ignore it for global inventories.
+    active_scope = None if mode == "count" else scope
+    result = index.retrieve(data, question, scope=(folder or scope) if active_scope else None,
                             mode="collection" if mode == "cover" else mode,
-                            collection=collection, scope_hint=scope,
+                            collection=collection, scope_hint=active_scope,
                             max_hops=3 if mode == "deep" else 1)
     coverage = result.setdefault("coverage", {})
     gaps = coverage.setdefault("gaps", [])
@@ -216,26 +297,40 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     def source_allowed(source):
         return source in approved_memories or index.source_allowed(source, conf["roots"], store.state_name)
 
+    def verify(row):
+        try:
+            if not source_allowed(row["file"]):
+                raise ValueError("Source outside approved roots")
+            original = index.read_passage(store.vault, row)
+        except (OSError, ValueError, UnicodeError) as error:
+            failures.append({"file": row["file"], "reason": type(error).__name__})
+            return None
+        return dict(row, text=original)
+
     def take(n):
         batch = []
         for row in candidates:
-            try:
-                if not source_allowed(row["file"]):
-                    raise ValueError("Source outside approved roots")
-                original = index.read_passage(store.vault, row)
-            except (OSError, ValueError, UnicodeError) as error:
-                failures.append({"file": row["file"], "reason": type(error).__name__})
-                continue
-            batch.append(dict(row, text=original))
+            verified = verify(row)
+            if verified is not None:
+                batch.append(verified)
             if len(batch) == n:
                 break
         return batch
 
     if mode == "count":
-        count = result.get("count") or {}
-        rows = take(80)
-        summary = (f"Courses with folder evidence in the index: {count.get('taken', 0)}. "
-                   f"Explicit completions in the index: {count.get('completed', 0)}.")
+        count, rows, checked = course_inventory(data, verify)
+        # Inventory does not use the ordinary passage traversal limit.
+        coverage.update(available=len(data["courses"]), selected=len(count["courses"]),
+                        truncated=False, checked_sources=checked)
+        gaps[:] = [g for g in gaps if g != "The traversal or coverage limit omitted some candidates."]
+        summary = (f"Courses with folder evidence in the index: {count['taken']}. "
+                   f"Explicit completions in the index: {count['completed']}.")
+        for item in count["courses"]:
+            code = re.sub(r"([a-z]+)(\d)", r"\1 \2", item["course"]).upper()
+            term = ", ".join(item["terms"]) or "term unknown"
+            status = "explicit completion" if item["explicit_completion"] else "completion unverified"
+            summary += f"\n- {code}: {term} ({status})"
+        summary += "\nNote folders support coursework, not a complete enrollment or transcript record."
         if failures or coverage.get("errors"):
             summary += " Some indexed evidence could not be verified; treat these counts as partial."
         report = {"summary": summary, "suggestions": [], "used": rows, "count": count, "gaps": []}
@@ -250,7 +345,7 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
             def take_for_advice(n):
                 return [item for _, item in zip(range(n), collected)]
 
-            report = advice.advise(question, take_for_advice, model_of(conf),
+            report = advice.advise(question, take_for_advice, model,
                                    coverage=coverage, initial=32, max_sources=32)
             report["checked_count"] = len(available)
             report["available_count"] = coverage.get("available", len(result["candidates"]))
@@ -261,7 +356,7 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
             if omitted:
                 gaps.append("Not summarized within the evidence budget: " + ", ".join(omitted[:20]))
         else:
-            report = advice.advise(question, take, model_of(conf), coverage=coverage)
+            report = advice.advise(question, take, model, coverage=coverage)
 
     if failures:
         coverage["unreadable_or_stale"] = failures
@@ -273,7 +368,8 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     # carries source locations; these are the bounded, verified selections.
     report["used"] = [{k: x[k] for k in ("id", "file", "heading", "start", "end") if k in x}
                       for x in report.get("used", [])]
-    return dict(report, evidence=trace, workspace=scope, scope_folder=folder,
+    return dict(report, evidence=trace, workspace=active_scope, scope_folder=folder if active_scope else None,
+                routing={"mode": mode, "by": routed_by},
                 coverage=coverage, saved_memories=[row["id"] for row in added])
 
 
@@ -296,7 +392,11 @@ def display(report, stream=None):
         print("Coverage: " + safe_value(str(gap)), file=stream)
     if report.get("saved_memories"):
         print("Saved memory: " + ", ".join(report["saved_memories"]), file=stream)
-    evidence = report["evidence"]
+    if "interpretation" in report.get("claim_support", []):
+        print("Note: Model interpretations have citations but are not independently verified.", file=stream)
+    evidence = report.get("evidence")
+    if not evidence:
+        return
     label = "Evidence ↗"
     if stream.isatty() and not os.environ.get("NO_COLOR"):
         print(f"\033]8;;{evidence['uri']}\033\\{label}\033]8;;\033\\  ({evidence['id']})", file=stream)
