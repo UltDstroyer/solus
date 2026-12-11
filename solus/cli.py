@@ -500,6 +500,9 @@ def parser():
     chat = commands.add_parser("chat", help="interactive recall and periodic indexing")
     chat.add_argument("--context")
     chat.add_argument("--no-learn", action="store_true")
+    gui = commands.add_parser("gui", help="open the graphical chat application")
+    gui.add_argument("--context")
+    gui.add_argument("--no-learn", action="store_true")
     mem = commands.add_parser("memory", help="inspect, remember, correct, or forget")
     subs = mem.add_subparsers(dest="memory_command", required=True)
     subs.add_parser("list")
@@ -545,36 +548,39 @@ class ChatSession:
         self.last_course_question = None
         self.last_report = None
 
-    def respond(self, store, conf, question, *, context=None, learn=True):
+    def respond(self, store, conf, question, *, context=None, learn=True, stream=None):
+        def emit(*values):
+            print(*values, file=stream)
+
         q = question.strip().casefold().rstrip(".!?")
         if q.startswith("/"):
             # Commands are parsed only from direct terminal input, not model text.
             self.pending = []
             if q == "/details":
                 if self.last_report is None:
-                    print("No previous answer.")
+                    emit("No previous answer.")
                 else:
-                    display(self.last_report, details=True)
+                    display(self.last_report, stream, details=True)
             elif q == "/scan":
                 with store.lock():
                     refresh(store, conf)
-                print("Index refreshed.")
+                emit("Index refreshed.")
             elif q == "/ctx":
-                print("Workspace: " + (workspace_hint() or "none"))
-                print("For CTX controls, use solus control --help in your shell.")
+                emit("Workspace: " + (workspace_hint() or "none"))
+                emit("For CTX controls, use solus control --help in your shell.")
             elif q == "/help":
-                print("/details  Show full sources and limitations\n"
+                emit("/details  Show full sources and limitations\n"
                       "/scan     Refresh the vault index\n"
                       "/ctx      Show the current workspace hint\n"
                       "/exit     Leave chat")
             else:
-                print("Unknown chat command. Type /help.")
+                emit("Unknown chat command. Type /help.")
             return
         if self.pending:
             pending, self.pending = self.pending, []
             if q in {"yes", "confirm", "yes, confirm"}:
                 if not learn:
-                    print("Memory is disabled. No completion records were saved.")
+                    emit("Memory is disabled. No completion records were saved.")
                     return
                 with store.lock():
                     saved = []
@@ -583,20 +589,20 @@ class ChatSession:
                                                     explicit=True))
                     refresh(store, conf, scan_sources=False)
                 self.courses = []
-                print(f"Saved {len(saved)} self-reported completion records. "
+                emit(f"Saved {len(saved)} self-reported completion records. "
                       "Existing or previously forgotten records may be skipped.")
                 return
             if q in {"no", "cancel"}:
-                print("Cancelled. No completion records were saved.")
+                emit("Cancelled. No completion records were saved.")
                 return
         if re.fullmatch(r"(?:mark|record|save) (?:them|those|all of them|these)(?: down)? as (?:completed|complete|done)", q):
             if not self.courses:
-                print("List your courses first, then specify which ones you completed.")
+                emit("List your courses first, then specify which ones you completed.")
             elif not learn:
-                print("Memory is disabled. No completion records were saved.")
+                emit("Memory is disabled. No completion records were saved.")
             else:
                 self.pending = list(self.courses)
-                print("Confirm you completed every course in this list: "
+                emit("Confirm you completed every course in this list: "
                       + ", ".join(course_label(code) for code in self.pending)
                       + ". Reply yes to save this as your self-report, or cancel.")
             return
@@ -608,7 +614,7 @@ class ChatSession:
         self.last_course_question = (question[:1000] if len(index._course_keys(question)) == 1
                                      and report.get("routing", {}).get("mode") == "cover" else None)
         self.last_report = report
-        display(report)
+        display(report, stream)
 
 
 def chat_loop(store, conf, args):
@@ -677,6 +683,9 @@ def main(argv=None):
                     display(report)
             elif command == "chat":
                 chat_loop(store, conf, args)
+            elif command == "gui":
+                from . import gui
+                gui.run(store, conf, args)
             elif command == "evidence":
                 if not _TRACE.fullmatch(args.id):
                     raise ValueError("Invalid evidence ID")
