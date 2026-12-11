@@ -68,13 +68,15 @@ def relative_folder(vault, value, state):
 
 
 def vault_path(value, state):
+    # Explicit paths take precedence over the user-configured default.
+    value = value or os.environ.get("SOLUS_VAULT")
     if value:
         return Path(value).expanduser().resolve(strict=True)
     here = Path.cwd()
     for path in (here, *here.parents):
         if (path / state / _CONFIG).is_file():
             return path
-    raise ValueError("Pass --vault /path/to/vault, or run from a configured Obsidian vault")
+    raise ValueError("Pass --vault /path/to/vault, set SOLUS_VAULT, or run from a configured Obsidian vault")
 
 
 def load_config(store):
@@ -316,8 +318,9 @@ def positive(low, high):
 
 def parser():
     p = argparse.ArgumentParser(prog="solus", description="Offline Obsidian recall and advice")
-    p.add_argument("--vault", help="local Obsidian vault (default: detect from current directory)")
-    p.add_argument("--state-folder", default=STATE_NAME, help="one writable vault subfolder (default: Solus)")
+    p.add_argument("--vault", help="local Obsidian vault (default: SOLUS_VAULT, then current directory)")
+    p.add_argument("--state-folder", default=os.environ.get("SOLUS_STATE_FOLDER") or STATE_NAME,
+                   help="one writable vault subfolder (default: SOLUS_STATE_FOLDER or Solus)")
     p.add_argument("--version", action="version", version=__version__)
     commands = p.add_subparsers(dest="command")
     setup = commands.add_parser("setup", help="create state in the vault and index approved sources")
