@@ -379,35 +379,86 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
                 coverage=coverage, saved_memories=[row["id"] for row in added])
 
 
-def display(report, stream=None):
+def display(report, stream=None, *, details=False):
+    """Readable chat presentation; JSON output remains unchanged."""
     stream = sys.stdout if stream is None else stream
+    styled = stream.isatty() and not os.environ.get("NO_COLOR")
+
+    def emit(value=""):
+        print(safe_value(str(value)), file=stream)
+
+    def heading(value):
+        print(("\033[1m" + value + "\033[0m") if styled else value, file=stream)
+
+    emit()
+    heading("Solus")
+    emit()
+    count = report.get("count")
     claims = report.get("claims", [])
-    if claims:
+    if count is not None:
+        heading(f"Courses · {count['taken']} with notes · {count['completed']} recorded completed")
+        groups = {}
+        for item in count["courses"]:
+            for term in item["terms"] or ["Term unknown"]:
+                groups.setdefault(term, []).append(item)
+        def term_order(term):
+            match = re.fullmatch(r"(Winter|Spring|Summer|Fall) (\d{4})", term)
+            return (int(match[2]), ("Winter", "Spring", "Summer", "Fall").index(match[1])) if match else (9999, 0)
+        for term in sorted(groups, key=term_order):
+            emit()
+            heading(term)
+            for item in groups[term]:
+                status = ("self-reported" if item.get("self_reported_completion") else
+                          "completion recorded" if item["explicit_completion"] else "completion unverified")
+                emit(f"  {course_label(item['course']):<10} {status}")
+        emit()
+        emit("Note folders are evidence of coursework, not a complete transcript.")
+        if "partial" in report["summary"]:
+            emit("Some records could not be verified; this inventory is partial.")
+    elif claims:
         passage_numbers = {str(row["id"]): n for n, row in enumerate(report["used"], 1)}
         for claim in claims:
             refs = [str(passage_numbers[ref]) for ref in claim["source_ids"] if ref in passage_numbers]
             label = " [" + ", ".join(refs) + "]" if refs else ""
-            print(safe_value(claim["text"]) + label, file=stream)
+            emit(("• " if len(claims) > 1 else "") + claim["text"] + label)
     else:
-        print(safe_value(report["summary"]), file=stream)
-    for idea in report["suggestions"]:
-        print("Suggestion: " + safe_value(idea), file=stream)
-    if report.get("workspace"):
-        print("Workspace: " + report["workspace"], file=stream)
-    for gap in report.get("gaps", []):
-        print("Coverage: " + safe_value(str(gap)), file=stream)
-    if report.get("saved_memories"):
-        print("Saved memory: " + ", ".join(report["saved_memories"]), file=stream)
+        emit(report["summary"])
+    if report["suggestions"]:
+        emit()
+        heading("Suggestions")
+        for idea in report["suggestions"]:
+            emit("• " + idea)
+    gaps = report.get("gaps", [])
+    if gaps:
+        emit()
+        heading("Limitations")
+        for gap in gaps:
+            gap = str(gap)
+            if not details and gap.startswith("Not summarized within the evidence budget:"):
+                gap = "Some indexed notes were not summarized. Use /details for the file list."
+            emit("• " + gap)
     if "interpretation" in report.get("claim_support", []):
-        print("Note: Model interpretations have citations but are not independently verified.", file=stream)
+        emit("Model interpretations are cited, not independently verified.")
+    if report.get("saved_memories"):
+        emit(f"Saved {len(report['saved_memories'])} memory record(s).")
+        if details:
+            emit("Memory IDs: " + ", ".join(report["saved_memories"]))
+    if details and report.get("workspace"):
+        emit("Workspace: " + report["workspace"])
+    if details and report.get("routing"):
+        emit("Routing: " + str(report["routing"]))
     evidence = report.get("evidence")
-    if not evidence:
-        return
-    label = "Evidence ↗"
-    if stream.isatty() and not os.environ.get("NO_COLOR"):
-        print(f"\033]8;;{evidence['uri']}\033\\{label}\033]8;;\033\\  ({evidence['id']})", file=stream)
-    else:
-        print(f"[{label}]({evidence['uri']})", file=stream)
+    if evidence:
+        emit()
+        label = "Sources"
+        if styled:
+            print(f"\033]8;;{evidence['uri']}\033\\{label}\033]8;;\033\\  ({evidence['id']})", file=stream)
+        else:
+            print(f"[{label}]({evidence['uri']})", file=stream)
+        if details:
+            for n, row in enumerate(report.get("used", []), 1):
+                emit(f"  [{n}] {row['file']}:{row['start']}-{row['end']}")
+    emit()
 
 
 def positive(low, high):
@@ -423,7 +474,8 @@ def positive(low, high):
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="solus", description="Offline Obsidian recall and advice")
+    p = argparse.ArgumentParser(prog="solus", description="Offline Obsidian recall and advice",
+                                epilog="Separate user-operated CTX controls: solus control --help")
     p.add_argument("--vault", help="local Obsidian vault (default: SOLUS_VAULT, then current directory)")
     p.add_argument("--state-folder", default=os.environ.get("SOLUS_STATE_FOLDER") or STATE_NAME,
                    help="one writable vault subfolder (default: SOLUS_STATE_FOLDER or Solus)")
@@ -491,9 +543,33 @@ class ChatSession:
         self.courses = []
         self.pending = []
         self.last_course_question = None
+        self.last_report = None
 
     def respond(self, store, conf, question, *, context=None, learn=True):
         q = question.strip().casefold().rstrip(".!?")
+        if q.startswith("/"):
+            # Commands are parsed only from direct terminal input, not model text.
+            self.pending = []
+            if q == "/details":
+                if self.last_report is None:
+                    print("No previous answer.")
+                else:
+                    display(self.last_report, details=True)
+            elif q == "/scan":
+                with store.lock():
+                    refresh(store, conf)
+                print("Index refreshed.")
+            elif q == "/ctx":
+                print("Workspace: " + (workspace_hint() or "none"))
+                print("For CTX controls, use solus control --help in your shell.")
+            elif q == "/help":
+                print("/details  Show full sources and limitations\n"
+                      "/scan     Refresh the vault index\n"
+                      "/ctx      Show the current workspace hint\n"
+                      "/exit     Leave chat")
+            else:
+                print("Unknown chat command. Type /help.")
+            return
         if self.pending:
             pending, self.pending = self.pending, []
             if q in {"yes", "confirm", "yes, confirm"}:
@@ -531,6 +607,7 @@ class ChatSession:
                         if item["folder_evidence"] and not item["explicit_completion"]]
         self.last_course_question = (question[:1000] if len(index._course_keys(question)) == 1
                                      and report.get("routing", {}).get("mode") == "cover" else None)
+        self.last_report = report
         display(report)
 
 
@@ -541,10 +618,10 @@ def chat_loop(store, conf, args):
     worker = threading.Thread(target=scan_loop, args=(store, conf, stop), daemon=True)
     worker.start()
     try:
-        print("Solus. Ask a question or tell me a decision. /exit to stop.")
+        print("\nSolus\nYour local knowledge assistant.\nType /help for commands or /exit to leave.\n")
         while True:
             try:
-                question = input("solus> ").strip()
+                question = input("You  › ").strip()
             except EOFError:
                 break
             if question == "/exit":
@@ -561,6 +638,9 @@ def chat_loop(store, conf, args):
 
 def main(argv=None):
     raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args[:1] == ["control"]:
+        from . import control
+        return control.main(raw_args[1:])
     args = parser().parse_args(raw_args)
     command = args.command or "chat"
     if not args.command:
