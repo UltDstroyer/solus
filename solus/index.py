@@ -311,6 +311,15 @@ def _parse(rel: str, data: bytes, sig: list[int], memory: dict | None = None) ->
                                    "source": source_at(line)})
 
     aliases = [a for field in ("alias", "aliases", "solus-aliases") for a, _ in fields.get(field, [])]
+    # Only active, validated direct-user memories with an exact completion
+    # statement can contribute a self-reported completion. Never parse a
+    # generated report or the other metadata lines in a memory note.
+    if memory is not None and memory.get("source_type") == "direct-user-statement":
+        statement = memory.get("text", "")
+        match = re.fullmatch(r"I completed ([a-z]{2,6} [0-9]{3}[a-z]?)\.", statement, re.I)
+        if match and isinstance(memory.get("start"), int):
+            for code in _course_keys(match[1]):
+                completions.append((code, memory["start"]))
     completion_sources = [{"course": code, "source": pid} for code, line in completions if (pid := source_at(line))]
     return {"sig": sig, "revision": revision, "canonical": file_key, "title": title,
             "passages": passages, "aliases": aliases, "links": link_specs, "course_folders": sorted(course_folders),
