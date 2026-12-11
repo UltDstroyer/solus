@@ -221,6 +221,41 @@ class CliTests(unittest.TestCase):
         self.assertIn("Bagging combines", report["summary"])
         self.assertIn("LDA separates", report["summary"])
 
+    def test_chat_presentation_groups_courses_and_keeps_json(self):
+        self.note("College/Fall 2025/BIO 103/Notes.md", "Genetics.\n")
+        self.note("College/Spring 2026/CS 361/Notes.md", "Concurrency.\n")
+        self.command("setup")
+        report = self.ask("What classes have I taken?")
+        screen = StringIO()
+        cli.display(report, screen)
+        output = screen.getvalue()
+        self.assertIn("Solus", output)
+        self.assertIn("Courses", output)
+        self.assertLess(output.index("Fall 2025"), output.index("Spring 2026"))
+        self.assertIn("BIO 103", output)
+        self.assertIn("Sources", output)
+        self.assertNotIn("College/Fall 2025/BIO 103/Notes.md", output)
+        self.assertIn("College/Fall 2025/BIO 103/Notes.md",
+                      str(report["used"]))
+        expanded = StringIO()
+        cli.display(report, expanded, details=True)
+        self.assertIn("College/Fall 2025/BIO 103/Notes.md", expanded.getvalue())
+
+    def test_chat_commands_do_not_invoke_model(self):
+        self.command("setup")
+        session = cli.ChatSession()
+        with Store(self.vault) as store, redirect_stdout(StringIO()) as output:
+            conf = cli.load_config(store)
+            with patch.object(cli, "ask") as ask:
+                session.respond(store, conf, "/help")
+                session.respond(store, conf, "/ctx")
+                session.respond(store, conf, "/scan")
+                session.respond(store, conf, "/details")
+                session.respond(store, conf, "/restart")
+                ask.assert_not_called()
+            self.assertIn("Index refreshed", output.getvalue())
+            self.assertIn("Unknown chat command", output.getvalue())
+
     def test_stale_and_out_of_scope_sources(self):
         original = self.note("Study/Rust.md", "# Rust\nRust handles lifetimes.\n")
         outside = self.note("Private/Secret.md", "# Rust\nNever use this file.\n")
