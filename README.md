@@ -71,6 +71,35 @@ For a clean regression test environment, unset these defaults for the test run:
 env -u SOLUS_VAULT -u SOLUS_STATE_FOLDER python3 -B -m unittest discover -s tests -v
 ```
 
+## Recall routing and course inventories
+
+Ordinary greetings and thanks do not search the vault or call Ollama. Automatic
+recall routing uses deterministic rules first; the optional local model may
+classify an ambiguous question into find, deep, or university course inventory
+mode. The classifier receives only the question, never vault passages or paths,
+and falls back to ordinary recall on failure. Explicit modes still override it.
+This adds a bounded model call for questions not handled by the rules.
+
+```sh
+solus ask "What classes have I taken?"
+solus ask "List my courses"
+solus ask "How many courses?"
+```
+
+These questions use the course catalog instead of a generated answer. Course
+identifiers and semester labels come from verified source paths; explicit
+completion comes from indexed completion statements or metadata. Each course
+and observed term gets representative evidence, rather than dozens of duplicate
+lecture excerpts. The inventory is global across approved roots, not limited
+by CTX ranking, and is not a substitute for a transcript. Planned courses
+mentioned only in a planning note do not count as course-folder evidence.
+Missing or stale source evidence is reported rather than silently trusted.
+
+JSON reports include the selected routing mode and its origin. Generated
+claims are marked as verbatim wording or interpretation; a matching citation
+does not establish semantic correctness. Local model failures fall back to
+excerpts with a fixed diagnostic category, without displaying raw exceptions.
+
 ## Clean-slate rebuild
 
 Build the new Solus from scratch. Do not reuse v1 code, modules, schemas, indexes, stored memories, configuration, or compatibility layers. Do not require the old checkout or a migration step. Start with a fresh writable Solus folder and build the new index directly from explicitly approved Obsidian source notes. Existing notes remain independent inputs, and the old checkout and its data are left untouched. CTX is a separate project that the new Solus can integrate with.
