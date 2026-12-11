@@ -116,6 +116,64 @@ class CliTests(unittest.TestCase):
         self.assertEqual(count["count"]["taken"], 2)
         self.assertEqual(count["count"]["completed"], 1)
 
+    def test_course_inventory_auto_routes_and_verifies_terms(self):
+        self.note("College/Fall 2025/BIO_103/Notes.md", "Cell biology.\n")
+        self.note("College/Fall 2025/BIO_103/Lecture.md", "Genetics.\n")
+        self.note("College/Spring 2026/CS 361/Notes.md", "Operating systems.\n")
+        self.note("College/Fall 2026/CS 361/Retake.md", "Concurrency.\n")
+        self.note("College/Senior Plan.md", "Next year: PHIL 340.\n")
+        self.note("Transcript.md", "Completed BIO 103.\n")
+        self.command("setup")
+        with patch.object(cli, "model_of") as model:
+            report = self.ask("--no-learn", "What classes have I taken?")
+        self.assertEqual(report["routing"], {"mode": "count", "by": "rule"})
+        model.return_value.route.assert_not_called()
+        model.return_value.assert_not_called()
+        self.assertIsNone(report["workspace"])
+        self.assertEqual(report["count"]["taken"], 2)
+        self.assertEqual(report["count"]["completed"], 1)
+        self.assertEqual(len(report["used"]), 4)
+        by_code = {x["course"]: x for x in report["count"]["courses"]}
+        self.assertEqual(set(by_code), {"bio103", "cs361"})
+        self.assertEqual(set(by_code["cs361"]["terms"]), {"Spring 2026", "Fall 2026"})
+        self.assertNotIn("PHIL 340", report["summary"])
+        self.assertFalse(report["coverage"]["truncated"])
+
+    def test_stale_course_inventory_does_not_claim_unverified_course(self):
+        note = self.note("Fall 2025/CS 430/Notes.md", "Parsers.\n")
+        self.command("setup")
+        note.unlink()
+        report = self.ask("List my classes")
+        self.assertEqual(report["count"]["taken"], 0)
+        self.assertEqual(report["used"], [])
+        self.assertIn("partial", report["summary"])
+
+    def test_greeting_needs_no_model_or_vault_evidence(self):
+        self.command("setup")
+        with patch.object(cli, "model_of") as model:
+            report = self.ask("hi")
+        model.assert_not_called()
+        self.assertEqual(report["limits"]["reason"], "conversation")
+        self.assertIsNone(report["evidence"])
+        self.assertFalse(report["used"])
+        self.assertFalse(report["saved_memories"])
+        self.assertIn("Hello", self.command("ask", "hello"))
+
+    def test_router_accepts_only_bounded_modes(self):
+        class Router:
+            def __init__(self, mode):
+                self.mode = mode
+
+            def route(self, question, *, timeout):
+                return self.mode
+
+        self.assertEqual(cli.choose_mode("Explain the relationship", None, Router("deep")),
+                         ("deep", "model"))
+        self.assertEqual(cli.choose_mode("Explain the relationship", None, Router("count")),
+                         ("find", "fallback"))
+        self.assertEqual(cli.choose_mode("Explain the relationship", None, Router("/etc/passwd")),
+                         ("find", "fallback"))
+
     def test_stale_and_out_of_scope_sources(self):
         original = self.note("Study/Rust.md", "# Rust\nRust handles lifetimes.\n")
         outside = self.note("Private/Secret.md", "# Rust\nNever use this file.\n")
