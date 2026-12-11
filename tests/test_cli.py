@@ -174,6 +174,53 @@ class CliTests(unittest.TestCase):
         self.assertEqual(cli.choose_mode("Explain the relationship", None, Router("/etc/passwd")),
                          ("find", "fallback"))
 
+    def test_confirmed_completion_followup_is_persistent_and_forgettable(self):
+        self.note("Fall 2025/BIO 103/Notes.md", "Genetics.\n")
+        self.note("Spring 2026/CS 361/Notes.md", "Concurrency.\n")
+        self.command("setup")
+        session = cli.ChatSession()
+        with Store(self.vault) as store, redirect_stdout(StringIO()) as output:
+            conf = cli.load_config(store)
+            session.respond(store, conf, "What classes have I taken?")
+            session.respond(store, conf, "mark them down as completed")
+            self.assertIn("Reply yes", output.getvalue())
+            self.assertEqual(cli.memory.records(store), [])
+            session.respond(store, conf, "yes")
+            self.assertEqual(len(cli.memory.records(store)), 2)
+        report = self.ask("What classes have I completed?")
+        self.assertEqual(report["count"]["completed"], 2)
+        self.assertTrue(all(c["self_reported_completion"] for c in report["count"]["courses"]))
+        records = json.loads(self.command("memory", "list"))
+        self.command("memory", "forget", records[0]["id"])
+        self.assertEqual(self.ask("How many courses have I completed?")["count"]["completed"], 1)
+
+    def test_completion_followup_cancel_and_no_learn(self):
+        self.note("Fall 2025/BIO 103/Notes.md", "Genetics.\n")
+        self.command("setup")
+        session = cli.ChatSession()
+        with Store(self.vault) as store, redirect_stdout(StringIO()):
+            conf = cli.load_config(store)
+            session.respond(store, conf, "mark them down as completed")
+            self.assertFalse(session.pending)
+            session.respond(store, conf, "What classes have I taken?")
+            session.respond(store, conf, "mark them down as completed", learn=False)
+            self.assertFalse(session.pending)
+            session.respond(store, conf, "mark them down as completed")
+            session.respond(store, conf, "cancel")
+            self.assertEqual(cli.memory.records(store), [])
+
+    def test_course_topics_use_course_collection(self):
+        self.note("Fall 2026/CS 445/Notes.md", "# Ensembles\nBagging combines models.\n")
+        self.note("Fall 2026/CS 445/Other.md", "# Classifiers\nLDA separates classes.\n")
+        self.note("Senior Plan.md", "CS 445 is Machine Learning.\n")
+        self.command("setup")
+        report = self.ask("What did I learn in CS 445?")
+        self.assertEqual(report["routing"]["mode"], "cover")
+        self.assertEqual({row["file"] for row in report["used"]},
+                         {"Fall 2026/CS 445/Notes.md", "Fall 2026/CS 445/Other.md"})
+        self.assertIn("Bagging combines", report["summary"])
+        self.assertIn("LDA separates", report["summary"])
+
     def test_stale_and_out_of_scope_sources(self):
         original = self.note("Study/Rust.md", "# Rust\nRust handles lifetimes.\n")
         outside = self.note("Private/Secret.md", "# Rust\nNever use this file.\n")
