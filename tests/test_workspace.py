@@ -21,7 +21,14 @@ class StateTests(unittest.TestCase):
                     self.assertEqual(state.read_json("index.json"), {"epoch": 2})
                     with self.assertRaises(BoundaryError):
                         state.write_text("../note.md", "bad")
-                    self.assertEqual(sorted(os.listdir(state.fd)), ["index.json", "state.lock"])
+                    # A directory descriptor can retain a readdir offset across reads.
+                    fresh = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=state.fd)
+                    try:
+                        self.assertEqual(sorted(os.listdir(fresh)), ["index.json", "state.lock"])
+                    finally:
+                        os.close(fresh)
+            with Store(vault) as reopened:
+                self.assertEqual(reopened.read_json("index.json"), {"epoch": 2})
             self.assertEqual(original.read_text(), "source")
             self.assertEqual({p.name for p in vault.iterdir()}, {"note.md", "Solus"})
 
