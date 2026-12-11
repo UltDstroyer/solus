@@ -38,6 +38,39 @@ The index recognizes Obsidian wikilinks/backlinks, standard internal Markdown li
 python3 -B -m unittest discover -s tests -v
 ```
 
+## Launch from any directory
+
+Install the command once with `nix profile install .` from this checkout (or install
+the default flake package through your NixOS configuration). Set the following
+in your shell startup configuration; replace the example with your actual vault path.
+
+```sh
+export SOLUS_VAULT="$HOME/path/to/Obsidian/Vault"
+# Optional: use a fresh state folder instead of the default Solus.
+export SOLUS_STATE_FOLDER="SolusNew"
+```
+
+After opening a new shell, run setup once if that vault/state has not already
+been configured. Choose approved source roots explicitly if necessary.
+
+```sh
+solus setup --root Coursework --model qwen3:8b
+solus
+```
+
+The bare command opens interactive chat. The same defaults apply to subcommands
+and the CTX wrapper. Explicit `--vault`, a positional setup path, and
+`--state-folder` override their corresponding environment variables. Without
+`SOLUS_VAULT`, the existing current-directory vault detection is unchanged.
+Solus itself does not write a global configuration file or modify shell startup
+files; all persistent application state remains in the selected vault folder.
+
+For a clean regression test environment, unset these defaults for the test run:
+
+```sh
+env -u SOLUS_VAULT -u SOLUS_STATE_FOLDER python3 -B -m unittest discover -s tests -v
+```
+
 ## Clean-slate rebuild
 
 Build the new Solus from scratch. Do not reuse v1 code, modules, schemas, indexes, stored memories, configuration, or compatibility layers. Do not require the old checkout or a migration step. Start with a fresh writable Solus folder and build the new index directly from explicitly approved Obsidian source notes. Existing notes remain independent inputs, and the old checkout and its data are left untouched. CTX is a separate project that the new Solus can integrate with.
