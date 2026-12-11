@@ -173,6 +173,22 @@ class OllamaTests(unittest.TestCase):
         self.assertFalse(body["stream"])
         self.assertEqual(body["format"]["type"], "object")
 
+    def test_router_sends_only_question_and_validates_mode(self):
+        for reply, accepted in (({"mode": "deep"}, True),
+                                ({"mode": "find", "path": "private.md"}, False),
+                                ({"mode": "execute"}, False)):
+            with self.subTest(reply=reply):
+                adapter = Ollama("qwen3:8b")
+                with mock.patch.object(adapter, "_chat", return_value=reply) as chat:
+                    if accepted:
+                        self.assertEqual(adapter.route("Compare topics"), "deep")
+                    else:
+                        with self.assertRaises(ValueError):
+                            adapter.route("Compare topics")
+                self.assertEqual(chat.call_args.args, ({"question": "Compare topics"},))
+                self.assertEqual(chat.call_args.kwargs["schema"]["properties"]["mode"]["enum"],
+                                 ["find", "deep", "count"])
+
     def test_remote_metadata_and_redirect_stop_before_sharing_question(self):
         for status, metadata in (
             (302, {}), (200, {"details": {"name": "test"}, "remote_model": "test"}),
