@@ -221,6 +221,52 @@ class CliTests(unittest.TestCase):
         self.assertIn("Bagging combines", report["summary"])
         self.assertIn("LDA separates", report["summary"])
 
+    def test_course_topic_followup_prioritizes_actual_lexer_notes(self):
+        self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters to tokens.\n")
+        self.note("CS 430/Other.md", "# Types\nStatic type checks.\n")
+        self.note("CS 445/Lexers.md", "# Lexers\nAn unrelated example.\n")
+        self.command("setup")
+        session = cli.ChatSession()
+        with Store(self.vault) as store, redirect_stdout(StringIO()) as output:
+            conf = cli.load_config(store)
+            session.respond(store, conf, "What did I learn in CS 430?")
+            session.respond(store, conf, "Tell me about lexers")
+            report = session.last_report
+            self.assertEqual(report["routing"]["mode"], "topic")
+            self.assertEqual(report["coverage"]["collection"], "cs430")
+            self.assertEqual({row["file"] for row in report["used"]}, {"CS 430/Lexer.md"})
+            self.assertIn("converts characters to tokens", output.getvalue())
+            session.respond(store, conf, "Tell me about lexers in CS 445")
+            self.assertEqual(session.last_report["coverage"]["collection"], "cs445")
+            session.respond(store, conf, "What classes have I taken?")
+            self.assertEqual(session.last_report["routing"]["mode"], "count")
+            self.assertIsNone(session.last_course_question)
+
+    def test_course_topic_unsupported_model_uses_verified_excerpts(self):
+        self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters to tokens.\n")
+        self.command("setup")
+        with patch.object(cli, "model_of", return_value=lambda *_a, **_k: {
+            "kind": "report", "claims": [], "suggestions": ["No answer."]
+        }):
+            report = self.ask("Tell me about lexers in CS 430")
+        self.assertEqual(report["limits"]["reason"], "topic_excerpts")
+        self.assertFalse(report["limits"]["model_used"])
+        self.assertIn("converts characters to tokens", report["summary"])
+        self.assertEqual(report["suggestions"], [])
+
+    def test_unrelated_question_does_not_force_prior_course(self):
+        self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters to tokens.\n")
+        self.note("Personal/Garden.md", "# Tomatoes\nTomatoes grow in sunlight.\n")
+        self.command("setup")
+        with Store(self.vault) as store, redirect_stdout(StringIO()):
+            session = cli.ChatSession()
+            conf = cli.load_config(store)
+            session.respond(store, conf, "What did I learn in CS 430?")
+            session.respond(store, conf, "Tell me about tomatoes")
+            self.assertNotEqual(session.last_report["routing"]["mode"], "topic")
+            self.assertIn("Tomatoes grow", session.last_report["summary"])
+            self.assertIsNone(session.last_course_question)
+
     def test_chat_presentation_groups_courses_and_keeps_json(self):
         self.note("College/Fall 2025/BIO 103/Notes.md", "Genetics.\n")
         self.note("College/Spring 2026/CS 361/Notes.md", "Concurrency.\n")
