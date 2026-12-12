@@ -294,6 +294,39 @@ def advise(
     return fallback("budget", ["The evidence expansion budget was reached."])
 
 
+def general_answer(question, model, *, timeout=45):
+    """Separate ungrounded educational response, with no vault inputs or actions."""
+    result = {"summary": "General knowledge requires an installed local model.",
+              "suggestions": [], "claims": [], "used": [], "gaps": [],
+              "evidence": None, "workspace": None, "saved_memories": [],
+              "knowledge_origin": "model_knowledge",
+              "limits": {"reason": "general_unavailable", "model_used": False}}
+    method = getattr(model, "general", None)
+    if not callable(method):
+        return result
+    try:
+        reply = _call_before(lambda payload, timeout: method(payload["question"], timeout=timeout),
+                             {"question": question[:_MAX_QUESTION]}, timeout)
+        if not isinstance(reply, dict) or set(reply) != {"answer"}:
+            raise ValueError("invalid general response")
+        answer = reply["answer"]
+        # Preserve paragraphs, reject links and display controls as in recall.
+        if not isinstance(answer, str) or not answer.strip() or len(answer) > 12000:
+            raise ValueError("invalid general answer")
+        for line in answer.split("\n"):
+            if line.strip():
+                _plain(line, 12000)
+        result["summary"] = answer.strip()
+        result["limits"] = {"reason": "general", "model_used": True}
+    except TimeoutError:
+        result["summary"] = "The local model reached its time limit."
+        result["limits"]["reason"] = "timeout"
+    except Exception:
+        result["summary"] = "The local model could not produce a valid general answer."
+        result["limits"]["reason"] = "model_error"
+    return result
+
+
 class Ollama:
     """Opt-in local chat adapter. Clients never pull, redirect, or use a proxy.
 
@@ -349,6 +382,21 @@ class Ollama:
         if set(result) != {"mode"} or result["mode"] not in ("find", "deep", "count"):
             raise ValueError("invalid recall mode")
         return result["mode"]
+
+    def general(self, question: str, *, timeout: float = 45) -> Row:
+        """Answer general educational questions without retrieving personal data."""
+        schema = {"type": "object", "properties": {"answer": {"type": "string", "maxLength": 12000}},
+                  "required": ["answer"], "additionalProperties": False}
+        return self._chat({"question": question[:_MAX_QUESTION]}, timeout=timeout,
+                          system=("You are Solus, a local educational assistant. Answer general questions "
+                                  "using your trained knowledge. Explain clearly, with paragraphs or simple "
+                                  "lists where useful. State uncertainty. You have no access to personal "
+                                  "records, notes, current web data, files, tools or actions in this mode. "
+                                  "Never invent personal facts, citations or claims of completed actions. "
+                                  "For personal or source-specific questions say that you lack evidence. "
+                                  "Do not provide instructions for wrongdoing, harmful actions or bypassing "
+                                  "security or safety controls. Return only the answer object, without links."),
+                          schema=schema, num_predict=1800)
 
     def __call__(self, payload: Row, *, timeout: float) -> Row:
         return self._chat(payload, timeout=timeout, system=_SYSTEM, schema=_SCHEMA)
