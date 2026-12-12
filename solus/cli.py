@@ -190,11 +190,23 @@ def infer_mode(question, collection=None):
 
 
 def greeting(question):
-    q = question.casefold().strip().rstrip("!.?").strip()
-    if q in {"hi", "hello", "hey", "hi solus", "hello solus", "hey solus"}:
+    """Recognize complete social turns, never discard a substantive question."""
+    q = " ".join(question.casefold().replace("’", "'").split())
+    q = q.rstrip("!.?").strip()
+    if re.fullmatch(r"(?:hi|hello|hey)(?:[ ,]+solus)?", q):
         return "Hello! What would you like to work on?"
-    if q in {"thanks", "thank you", "thanks solus"}:
-        return "You're welcome."
+    if re.fullmatch(
+            r"(?:(?:awesome|great|perfect|nice|cool|excellent|amazing|wonderful|"
+            r"that's helpful|that helps|that works|it works|got it)[ ,.!]+)?"
+            r"(?:thanks|thank you|thank you so much|thanks a lot|thanks so much|"
+            r"many thanks|much appreciated)(?:[ ,]+solus)?", q):
+        return "You're welcome!"
+    if q in {"awesome", "great", "perfect", "nice", "cool", "excellent", "amazing",
+             "wonderful", "that's helpful", "that helps", "that works", "it works",
+             "got it", "sounds good", "okay", "ok", "understood"}:
+        return "Glad to hear it!" if q not in {"okay", "ok", "understood", "got it", "sounds good"} else "Got it."
+    if q in {"goodbye", "bye", "see you", "see you later", "good night"}:
+        return "See you later!"
     return None
 
 
@@ -748,6 +760,11 @@ class ChatSession:
         previous_topic = self.last_course_question
         report = ask(store, conf, question, context=context, learn=learn, focus_course=prior_course,
                      prior_question=previous_topic)
+        if report.get("limits", {}).get("reason") == "conversation":
+            # Acknowledgments do not start a new subject or invalidate a course list.
+            self.last_report = report
+            display(report, stream)
+            return
         self.courses = [item["course"] for item in report.get("count", {}).get("courses", [])
                         if item["folder_evidence"] and not item["explicit_completion"]]
         route = report.get("routing", {}).get("mode")
