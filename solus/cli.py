@@ -263,7 +263,7 @@ def course_inventory(data, verify):
             "courses": courses}, list(used.values()), checked
 
 
-def ask(store, conf, question, context=None, mode="auto", collection=None, learn=True):
+def ask(store, conf, question, context=None, mode="auto", collection=None, learn=True, *, focus_course=None):
     question = question.strip()
     if not question or len(question) > 4000:
         raise ValueError("Provide a question or statement of 1–4000 characters")
@@ -273,7 +273,13 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
                 "gaps": [], "saved_memories": [], "workspace": None, "evidence": None,
                 "limits": {"reason": "conversation", "model_used": False}}
     model = model_of(conf)
-    mode, routed_by = choose_mode(question, collection, model) if mode == "auto" else (mode, "explicit")
+    explicit_codes = index._course_keys(question)
+    candidate_course = (next(iter(explicit_codes)) if len(explicit_codes) == 1
+                        else focus_course if not explicit_codes else None)
+    if mode == "auto" and candidate_course and infer_mode(question, collection) == "find":
+        mode, routed_by = "find", "rule"
+    else:
+        mode, routed_by = choose_mode(question, collection, model) if mode == "auto" else (mode, "explicit")
     with store.lock():
         added = memory.capture(store, question, scope=scope) if learn else []
         existing = store.read_json(_INDEX)
@@ -285,10 +291,16 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     folder = conf["contexts"].get(scope) if scope else None
     # CTX is a ranking hint, not a constraint. Ignore it for global inventories.
     active_scope = None if mode == "count" else scope
-    result = index.retrieve(data, question, scope=(folder or scope) if active_scope else None,
-                            mode="collection" if mode == "cover" else mode,
-                            collection=collection, scope_hint=active_scope,
-                            max_hops=3 if mode == "deep" else 1)
+    focused = (index.course_topic(data, question, candidate_course)
+               if candidate_course and mode == "find" and not collection else None)
+    if focused:
+        mode, routed_by, active_scope = "topic", "course_context", None
+        result = focused
+    else:
+        result = index.retrieve(data, question, scope=(folder or scope) if active_scope else None,
+                                mode="collection" if mode == "cover" else mode,
+                                collection=collection, scope_hint=active_scope,
+                                max_hops=3 if mode == "deep" else 1)
     coverage = result.setdefault("coverage", {})
     gaps = coverage.setdefault("gaps", [])
     if coverage.get("errors"):
@@ -362,7 +374,21 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
             if omitted:
                 gaps.append("Not summarized within the evidence budget: " + ", ".join(omitted[:20]))
         else:
-            report = advice.advise(question, take, model, coverage=coverage)
+            model_question = (question + "\nCourse context: " + course_label(candidate_course)
+                              if focused else question)
+            report = advice.advise(model_question, take, model, coverage=coverage,
+                                   initial=8 if focused else 4)
+            if focused and report["limits"]["reason"] == "unsupported":
+                # The model can overlook relevant verified notes. Show them as
+                # excerpts, not as a generated answer or proof of learning.
+                excerpts = advice._extract(question, report["used"])
+                if excerpts:
+                    report["claims"] = excerpts
+                    report["summary"] = "\n".join(x["text"] for x in excerpts)
+                    report["suggestions"] = []
+                    report["gaps"] = ["The model did not produce a supported answer; showing relevant course-note excerpts."]
+                    report["limits"]["reason"] = "topic_excerpts"
+                    report["limits"]["model_used"] = False
 
     if failures:
         coverage["unreadable_or_stale"] = failures
@@ -608,11 +634,20 @@ class ChatSession:
             return
         if q in {"tell me more", "more details", "explain more", "go into more detail"} and self.last_course_question:
             question = self.last_course_question + " Explain the specific topics in more detail."
-        report = ask(store, conf, question, context=context, learn=learn)
+        prior_codes = index._course_keys(self.last_course_question or "")
+        prior_course = next(iter(prior_codes)) if len(prior_codes) == 1 else None
+        report = ask(store, conf, question, context=context, learn=learn, focus_course=prior_course)
         self.courses = [item["course"] for item in report.get("count", {}).get("courses", [])
                         if item["folder_evidence"] and not item["explicit_completion"]]
-        self.last_course_question = (question[:1000] if len(index._course_keys(question)) == 1
-                                     and report.get("routing", {}).get("mode") == "cover" else None)
+        route = report.get("routing", {}).get("mode")
+        if route == "topic":
+            code = report["coverage"]["collection"]
+            self.last_course_question = (course_label(code) + ": " + question[:900]
+                                         if not index._course_keys(question) else question[:1000])
+        elif route == "cover" and len(index._course_keys(question)) == 1:
+            self.last_course_question = question[:1000]
+        else:
+            self.last_course_question = None
         self.last_report = report
         display(report, stream)
 
