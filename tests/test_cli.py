@@ -302,6 +302,52 @@ class CliTests(unittest.TestCase):
             self.assertIn("Index refreshed", output.getvalue())
             self.assertIn("Unknown chat command", output.getvalue())
 
+    def test_general_knowledge_fallback_has_no_vault_citations(self):
+        self.command("setup")
+        class Model:
+            def general(self, question, *, timeout):
+                self.question = question
+                return {"answer": "Photosynthesis converts light energy into chemical energy."}
+        model = Model()
+        with patch.object(cli, "model_of", return_value=model):
+            report = self.ask("Tell me about photosynthesis")
+        self.assertEqual(model.question, "Tell me about photosynthesis")
+        self.assertEqual(report["routing"], {"mode": "general", "by": "fallback"})
+        self.assertEqual(report["knowledge_origin"], "model_knowledge")
+        self.assertFalse(report["used"])
+        self.assertIsNone(report["evidence"])
+        screen = StringIO()
+        cli.display(report, screen)
+        self.assertIn("General knowledge", screen.getvalue())
+        self.assertIn("Photosynthesis", screen.getvalue())
+
+    def test_personal_and_source_only_queries_do_not_fall_back(self):
+        self.command("setup")
+        class Model:
+            def general(self, question, *, timeout):
+                raise AssertionError("General mode must not be called")
+        with patch.object(cli, "model_of", return_value=Model()):
+            for question in ("What did I learn?", "What is in my notes?", "What is my grade?"):
+                with self.subTest(question=question):
+                    report = self.ask(question)
+                    self.assertEqual(report["limits"]["reason"], "no_evidence")
+            report = self.ask("--mode", "find", "What is photosynthesis?")
+            self.assertEqual(report["limits"]["reason"], "no_evidence")
+
+    def test_explicit_general_mode_does_not_read_notes_or_save_memories(self):
+        self.note("Reference.md", "Private example.")
+        self.command("setup")
+        class Model:
+            def general(self, question, *, timeout):
+                return {"answer": "A lexer converts characters into tokens."}
+        with patch.object(cli, "model_of", return_value=Model()), \
+             patch.object(cli.index, "retrieve") as retrieve:
+            report = self.ask("--mode", "general", "What is a lexer?")
+            retrieve.assert_not_called()
+        self.assertEqual(report["routing"]["by"], "explicit")
+        self.assertEqual(report["saved_memories"], [])
+        self.assertIsNone(report["evidence"])
+
     def test_stale_and_out_of_scope_sources(self):
         original = self.note("Study/Rust.md", "# Rust\nRust handles lifetimes.\n")
         outside = self.note("Private/Secret.md", "# Rust\nNever use this file.\n")
