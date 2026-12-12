@@ -679,11 +679,11 @@ def course_label(code):
 def conversational_route(question, history, model, *, prior_course=None):
     """Return chat only for conversation; explicit personal recall always wins."""
     q = question.casefold().strip()
-    if (index._course_keys(q) or infer_mode(q) != "find"
+    if (index._course_keys(q) or infer_mode(q) in {"count", "cover"}
             or re.search(r"\b(?:remember|recall|forget|my notes|my vault|my grades?|my transcript|"
-                         r"my coursework|my classes|my assignments?|my records|my saved|"
+                         r"my coursework|my classes|my assignments?|my records|my saved|my project status|"
                          r"according to|from (?:my|the) notes|what did (?:i|we)|"
-                         r"where did (?:i|we)|what was (?:i|my)|when did (?:i|we)|"
+                         r"where did (?:i|we)|what was (?:i|my)|what is my|when did (?:i|we)|"
                          r"i (?:decided|completed)|we decided|decision:)\b", q)):
         return None
     # Preserve established course-follow-up behavior; natural social turns
@@ -719,7 +719,7 @@ class ChatSession:
         self.history = []
 
     def remember_turn(self, question, report):
-        if report.get("limits", {}).get("reason") == "conversation":
+        if report.get("limits", {}).get("reason") in {"conversation", "general"}:
             self.history = advice.recent_conversation(
                 self.history + [{"role": "user", "text": question},
                                 {"role": "assistant", "text": report["summary"]}])
@@ -727,6 +727,8 @@ class ChatSession:
     def converse(self, question, model, route, stream):
         report = advice.conversation_answer(question, self.history, model)
         report["routing"] = {"mode": "chat", "by": route}
+        self.last_course_question = None
+        self.courses = []
         self.last_report = report
         self.remember_turn(question, report)
         display(report, stream)
@@ -747,6 +749,7 @@ class ChatSession:
             self.last_report = report
             self.last_course_question = None
             self.courses = []
+            self.remember_turn(question.strip()[len("/general "):], report)
             display(report, stream)
             return
         if q.startswith("/"):
@@ -837,6 +840,7 @@ class ChatSession:
         else:
             self.last_course_question = None
         self.last_report = report
+        self.remember_turn(question, report)
         display(report, stream)
 
 
