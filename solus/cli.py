@@ -676,6 +676,38 @@ def course_label(code):
     return re.sub(r"([a-z]+)(\d)", r"\1 \2", code).upper()
 
 
+def conversational_route(question, history, model, *, prior_course=None):
+    """Return chat only for conversation; explicit personal recall always wins."""
+    q = question.casefold().strip()
+    if (index._course_keys(q) or infer_mode(q) != "find"
+            or re.search(r"\b(?:remember|recall|forget|my notes|my vault|my grades?|my transcript|"
+                         r"my coursework|my classes|my assignments?|my records|my saved|"
+                         r"according to|from (?:my|the) notes|what did (?:i|we)|"
+                         r"where did (?:i|we)|what was (?:i|my)|when did (?:i|we)|"
+                         r"i (?:decided|completed)|we decided|decision:)\b", q)):
+        return None
+    # Preserve established course-follow-up behavior; natural social turns
+    # are handled before this function.
+    if prior_course and (example_followup(q) or re.match(
+            r"^(?:tell|explain|describe|show|give|what|why|how|teach)\b", q)):
+        return None
+    if re.match(r"^(?:how are you|how's it going|what do you think|what are your thoughts|"
+                r"let's (?:talk|chat|brainstorm)|i (?:feel|think|hope|wish|had a|am feeling)|"
+                r"i'm (?:feeling|excited|tired|bored)|can we (?:talk|chat|brainstorm))\b", q):
+        return "rule"
+    method = getattr(model, "conversation_route", None)
+    if not callable(method):
+        return None
+    try:
+        reply = advice._call_before(method, {"question": question[:2000],
+                                            "history": advice.recent_conversation(history)}, 12)
+        if isinstance(reply, dict) and set(reply) == {"mode"} and reply["mode"] == "chat":
+            return "model"
+    except Exception:
+        pass
+    return None
+
+
 class ChatSession:
     """Bounded in-memory context; only explicit user confirmation writes memories."""
 
@@ -684,12 +716,30 @@ class ChatSession:
         self.pending = []
         self.last_course_question = None
         self.last_report = None
+        self.history = []
+
+    def remember_turn(self, question, report):
+        if report.get("limits", {}).get("reason") == "conversation":
+            self.history = advice.recent_conversation(
+                self.history + [{"role": "user", "text": question},
+                                {"role": "assistant", "text": report["summary"]}])
+
+    def converse(self, question, model, route, stream):
+        report = advice.conversation_answer(question, self.history, model)
+        report["routing"] = {"mode": "chat", "by": route}
+        self.last_report = report
+        self.remember_turn(question, report)
+        display(report, stream)
 
     def respond(self, store, conf, question, *, context=None, learn=True, stream=None):
         def emit(*values):
             print(*values, file=stream)
 
         q = question.strip().casefold().rstrip(".!?")
+        if q.startswith("/chat "):
+            self.pending = []
+            self.converse(question.strip()[len("/chat "):], model_of(conf), "explicit", stream)
+            return
         if q.startswith("/general "):
             self.pending = []
             report = ask(store, conf, question.strip()[len("/general "):],
@@ -719,6 +769,7 @@ class ChatSession:
                       "/scan     Refresh the vault index\n"
                       "/ctx      Show the current workspace hint\n"
                       "/general QUESTION  Answer from the local model only\n"
+                      "/chat MESSAGE  Converse without vault retrieval\n"
                       "/exit     Leave chat")
             else:
                 emit("Unknown chat command. Type /help.")
@@ -758,11 +809,18 @@ class ChatSession:
         prior_codes = index._course_keys(self.last_course_question or "")
         prior_course = next(iter(prior_codes)) if len(prior_codes) == 1 else None
         previous_topic = self.last_course_question
+        if not greeting(question):
+            model = model_of(conf)
+            route = conversational_route(question, self.history, model, prior_course=prior_course)
+            if route:
+                self.converse(question, model, route, stream)
+                return
         report = ask(store, conf, question, context=context, learn=learn, focus_course=prior_course,
                      prior_question=previous_topic)
         if report.get("limits", {}).get("reason") == "conversation":
             # Acknowledgments do not start a new subject or invalidate a course list.
             self.last_report = report
+            self.remember_turn(question, report)
             display(report, stream)
             return
         self.courses = [item["course"] for item in report.get("count", {}).get("courses", [])
