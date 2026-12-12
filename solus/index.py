@@ -580,9 +580,39 @@ def topic_words(question):
     return [word for word in _words(COURSE.sub(" ", question)) if word not in _TOPIC_STOP]
 
 
+def course_files(index, code):
+    """Use actual course-folder membership, never mentions or memory text."""
+    return [file for file in index["collections"].get(code, [])
+            if index["files"][file].get("kind") == "source"
+            and set(index["files"][file].get("course_folders", [])) == {code}]
+
+
+def course_collection(index, question, code, collection=None, max_candidates=80):
+    """A bounded, course-only overview. An explicit folder can narrow this set."""
+    files = course_files(index, code)
+    if collection is not None:
+        key = _collection_key(index, question, collection)
+        allowed = set(index["collections"].get(key, []))
+        files = [file for file in files if file in allowed]
+    rows = [index["files"][file]["passages"] for file in files]
+    ids = [row["id"] for i in range(max(map(len, rows), default=0))
+           for passages in rows for row in passages[i:i+1]]
+    selected = [dict(index["passages"][pid], branch=[code, index["passages"][pid]["key"]])
+                for pid in ids[:max_candidates]]
+    represented = {row["file"] for row in selected}
+    coverage = _coverage(index, len(ids), len(selected), index.get("errors", []),
+                         truncated=len(ids) > len(selected),
+                         missing=([code] if not files else
+                                  [file for file in files if file not in represented]),
+                         files=files, files_selected=len(represented))
+    coverage["collection"] = code
+    return {"keys": [code], "edges": [], "count": None,
+            "candidates": selected, "coverage": coverage}
+
+
 def course_topic(index, question, code, max_candidates=32):
     """Rank actual indexed term matches inside one known course collection."""
-    files = index["collections"].get(code)
+    files = course_files(index, code)
     topics = topic_words(question)
     if not files or not topics:
         return None
