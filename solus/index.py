@@ -558,11 +558,66 @@ def build_index(vault: Path, roots: list[str], state_name: str, previous: dict |
             "courses": course_map, "errors": errors}
 
 
+_TOPIC_STOP = set("about explain describe discuss tell details detail more specific topic topics "
+                  "learn learned learnt class classes course courses notes note study studied covered "
+                  "understand help example examples work works meaning mean".split())
+
+
+def _variants(word):
+    """Conservative English singular/plural matching, not semantic equivalence."""
+    result = {word}
+    if len(word) >= 4 and word.isalpha():
+        if word.endswith("ies") and len(word) > 4:
+            result.add(word[:-3] + "y")
+        if word.endswith("s") and not word.endswith(("ss", "us", "is")):
+            result.add(word[:-1])
+        else:
+            result.add(word + "s")
+    return result
+
+
+def topic_words(question):
+    return [word for word in _words(COURSE.sub(" ", question)) if word not in _TOPIC_STOP]
+
+
+def course_topic(index, question, code, max_candidates=32):
+    """Rank actual indexed term matches inside one known course collection."""
+    files = index["collections"].get(code)
+    topics = topic_words(question)
+    if not files or not topics:
+        return None
+    variants = [_variants(word) for word in topics]
+    ranked = []
+    for file in files:
+        for row in index["files"][file]["passages"]:
+            terms = row["terms"]
+            matches = [max((terms.get(term, 0) for term in forms), default=0)
+                       for forms in variants]
+            if not any(matches):
+                continue
+            heading = set(_words(PurePosixPath(file).stem + " " + row["heading"]))
+            title_hits = sum(bool(forms & heading) for forms in variants)
+            score = sum(bool(x) for x in matches) * 10 + sum(matches) + title_hits * 8
+            ranked.append((-score, row["id"]))
+    if not ranked:
+        return None
+    ranked.sort()
+    selected = [pid for _, pid in ranked[:max_candidates]]
+    passages = index["passages"]
+    coverage = _coverage(index, len(ranked), len(selected), index.get("errors", []),
+                         truncated=len(ranked) > len(selected))
+    coverage["collection"] = code
+    return {"keys": [code, *topics], "edges": [], "count": None,
+            "candidates": [dict(passages[pid], branch=[code, passages[pid]["key"]])
+                           for pid in selected], "coverage": coverage}
+
+
 def _query_keys(question: str, index: dict) -> list[str]:
     tokens = _words(question)
     pairs = ["-".join(tokens[i:i+n])
              for n in (4, 3, 2) for i in range(len(tokens)-n+1)]
-    proposed = list(dict.fromkeys([_key(question), *sorted(_course_keys(question)), *pairs, *tokens]))
+    variants = [form for word in tokens for form in sorted(_variants(word) - {word})]
+    proposed = list(dict.fromkeys([_key(question), *sorted(_course_keys(question)), *pairs, *tokens, *variants]))
     return [k for k in proposed if k in index["postings"] or k in index["graph"]][:24]
 
 
