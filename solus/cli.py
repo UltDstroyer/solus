@@ -306,6 +306,7 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
         report = advice.general_answer(question, model)
         return dict(report, routing={"mode": "general", "by": "explicit"})
     auto_general = mode == "auto" and not collection and general_question(question)
+    allow_supplement = mode == "auto" and not collection
     explicit_codes = index._course_keys(question)
     candidate_course = (next(iter(explicit_codes)) if len(explicit_codes) == 1
                         else focus_course if not explicit_codes else None)
@@ -440,7 +441,9 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
                     report["limits"]["reason"] = "topic_excerpts"
                     report["limits"]["model_used"] = False
 
-    if mode != "count" and wants_supplement(question) and (report.get("used") or contextual_example):
+    if (allow_supplement and mode != "count" and wants_supplement(question)
+            and (report.get("used") or contextual_example)
+            and not failures):
         # Keep generated content separate from note-backed claims and citations.
         # Pass only already-verified, bounded excerpts, never paths or tools.
         request = question
