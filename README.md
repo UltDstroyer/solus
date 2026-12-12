@@ -100,6 +100,20 @@ claims are marked as verbatim wording or interpretation; a matching citation
 does not establish semantic correctness. Local model failures fall back to
 excerpts with a fixed diagnostic category, without displaying raw exceptions.
 
+## Hybrid educational answers
+
+Automatic recall can add a separately labelled general-knowledge explanation
+or original code example when the user asks for an explanation or illustration.
+For example, ask about lexers in CS 430 and then ask "show example code".
+The follow-up uses the earlier user question to locate the relevant course
+notes. The local model sees a bounded set of verified passages, not other
+courses or filesystem paths. Generated examples have no source citations and
+are displayed separately from the note-backed claims; they are never executed.
+Questions about the user's recorded work, exact excerpts, and explicitly
+selected retrieval modes remain evidence-only. Model-generated examples may
+contain mistakes and should be reviewed before use. An unavailable or invalid
+supplement leaves the original grounded answer intact.
+
 ## Solus desktop
 
 The Nix package also installs a native graphical client. After setup, launch
