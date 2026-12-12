@@ -311,14 +311,23 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     active_scope = None if mode == "count" else scope
     focused = (index.course_topic(data, question, candidate_course)
                if candidate_course and mode == "find" and not collection else None)
+    strict_course = None
     if focused:
         mode, routed_by, active_scope = "topic", "course_context", None
+        strict_course = candidate_course
         result = focused
+    elif len(explicit_codes) == 1 and mode != "count":
+        # Explicit course identifiers are constraints, not ranking hints.
+        # Even a missing course or topic cannot trigger global recall.
+        strict_course = candidate_course
+        mode, routed_by, active_scope = "cover", "course_scope", None
+        result = index.course_collection(data, question, strict_course, collection)
     else:
         result = index.retrieve(data, question, scope=(folder or scope) if active_scope else None,
                                 mode="collection" if mode == "cover" else mode,
                                 collection=collection, scope_hint=active_scope,
                                 max_hops=3 if mode == "deep" else 1)
+    course_files = set(index.course_files(data, strict_course)) if strict_course else None
     coverage = result.setdefault("coverage", {})
     gaps = coverage.setdefault("gaps", [])
     if coverage.get("errors"):
@@ -330,6 +339,8 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     candidates = iter(result["candidates"])
     failures = []
     def source_allowed(source):
+        if course_files is not None and source not in course_files:
+            return False
         return source in approved_memories or index.source_allowed(source, conf["roots"], store.state_name)
 
     def verify(row):
@@ -381,7 +392,9 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
             def take_for_advice(n):
                 return [item for _, item in zip(range(n), collected)]
 
-            report = advice.advise(question, take_for_advice, model,
+            model_question = (question + "\nOnly report activities or concepts supported by notes in " + course_label(strict_course) + "."
+                              if strict_course else question)
+            report = advice.advise(model_question, take_for_advice, model,
                                    coverage=coverage, initial=32, max_sources=32)
             report["checked_count"] = len(available)
             report["available_count"] = coverage.get("available", len(result["candidates"]))
@@ -408,7 +421,7 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
                     report["limits"]["reason"] = "topic_excerpts"
                     report["limits"]["model_used"] = False
 
-    if (auto_general and mode in {"find", "deep"} and not report.get("claims")
+    if (auto_general and strict_course is None and mode in {"find", "deep"} and not report.get("claims")
             and report.get("limits", {}).get("reason") in {"no_evidence", "unsupported"}
             and not failures and not coverage.get("errors")
             and callable(getattr(model, "general", None))):
@@ -447,6 +460,9 @@ def display(report, stream=None, *, details=False):
     emit()
     heading("Solus")
     emit()
+    if report.get("coverage", {}).get("collection") and report.get("routing", {}).get("by") in {"course_scope", "course_context"}:
+        heading("Course sources · " + course_label(report["coverage"]["collection"]))
+        emit()
     if report.get("knowledge_origin") == "model_knowledge":
         heading("General knowledge · not verified against your notes")
         emit()
