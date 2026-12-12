@@ -263,6 +263,20 @@ def course_inventory(data, verify):
             "courses": courses}, list(used.values()), checked
 
 
+def general_question(question):
+    """Conservative auto-fallback: personal/source-specific recall stays grounded."""
+    q = question.casefold()
+    if (index._course_keys(q)
+            or re.search(r"\b(?:i|me|my|mine|we|our|ours|us|previous|earlier|notes|vault|transcript|according to|this file|this document|this passage|today|latest|current|now)\b", q)):
+        # Common conversational wording is harmless; remove it and recheck.
+        q = re.sub(r"\b(?:tell me|teach me|show me|help me understand|can you tell me|can you explain)\b",
+                   "explain", q)
+        if (index._course_keys(q)
+                or re.search(r"\b(?:i|me|my|mine|we|our|ours|us|previous|earlier|notes|vault|transcript|according to|this file|this document|this passage|today|latest|current|now)\b", q)):
+            return False
+    return bool(re.match(r"^\s*(?:what|why|how|when|where|who|explain|describe|define|compare|contrast|tell|teach|can you explain|could you explain)\b", q))
+
+
 def ask(store, conf, question, context=None, mode="auto", collection=None, learn=True, *, focus_course=None):
     question = question.strip()
     if not question or len(question) > 4000:
@@ -273,6 +287,10 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
                 "gaps": [], "saved_memories": [], "workspace": None, "evidence": None,
                 "limits": {"reason": "conversation", "model_used": False}}
     model = model_of(conf)
+    if mode == "general":
+        report = advice.general_answer(question, model)
+        return dict(report, routing={"mode": "general", "by": "explicit"})
+    auto_general = mode == "auto" and not collection and general_question(question)
     explicit_codes = index._course_keys(question)
     candidate_course = (next(iter(explicit_codes)) if len(explicit_codes) == 1
                         else focus_course if not explicit_codes else None)
@@ -390,6 +408,16 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
                     report["limits"]["reason"] = "topic_excerpts"
                     report["limits"]["model_used"] = False
 
+    if (auto_general and mode in {"find", "deep"} and not report.get("claims")
+            and report.get("limits", {}).get("reason") in {"no_evidence", "unsupported"}
+            and not failures and not coverage.get("errors")
+            and callable(getattr(model, "general", None))):
+        # The fallback sees the user's question alone, not prior notes or model claims.
+        general = advice.general_answer(question, model)
+        if general["limits"]["model_used"]:
+            general["gaps"] = ["No supporting notes were found in the attempted recall."]
+            general["saved_memories"] = [row["id"] for row in added]
+            return dict(general, routing={"mode": "general", "by": "fallback"})
     if failures:
         coverage["unreadable_or_stale"] = failures
         gaps.append("Some indexed passages changed or could not be read; run solus scan.")
@@ -419,6 +447,9 @@ def display(report, stream=None, *, details=False):
     emit()
     heading("Solus")
     emit()
+    if report.get("knowledge_origin") == "model_knowledge":
+        heading("General knowledge · not verified against your notes")
+        emit()
     count = report.get("count")
     claims = report.get("claims", [])
     if count is not None:
@@ -519,7 +550,7 @@ def parser():
     entries = commands.add_parser("ask", help="ask a question or share a decision")
     entries.add_argument("question", nargs="+")
     entries.add_argument("--context", help="override CTX workspace")
-    entries.add_argument("--mode", choices=("auto", "find", "cover", "deep", "count"), default="auto")
+    entries.add_argument("--mode", choices=("auto", "find", "cover", "deep", "count", "general"), default="auto")
     entries.add_argument("--collection", help="relative indexed folder for cover or count")
     entries.add_argument("--no-learn", action="store_true")
     entries.add_argument("--json", action="store_true", help="machine-readable report")
@@ -579,6 +610,15 @@ class ChatSession:
             print(*values, file=stream)
 
         q = question.strip().casefold().rstrip(".!?")
+        if q.startswith("/general "):
+            self.pending = []
+            report = ask(store, conf, question.strip()[len("/general "):],
+                         mode="general", learn=False)
+            self.last_report = report
+            self.last_course_question = None
+            self.courses = []
+            display(report, stream)
+            return
         if q.startswith("/"):
             # Commands are parsed only from direct terminal input, not model text.
             self.pending = []
@@ -598,6 +638,7 @@ class ChatSession:
                 emit("/details  Show full sources and limitations\n"
                       "/scan     Refresh the vault index\n"
                       "/ctx      Show the current workspace hint\n"
+                      "/general QUESTION  Answer from the local model only\n"
                       "/exit     Leave chat")
             else:
                 emit("Unknown chat command. Type /help.")
