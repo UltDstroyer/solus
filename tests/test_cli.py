@@ -193,6 +193,78 @@ class CliTests(unittest.TestCase):
             session.respond(store, conf, "Tell me more")
             self.assertEqual(session.last_report["coverage"]["collection"], "cs430")
 
+    def test_conversation_uses_only_recent_same_session_text(self):
+        self.note("Private.md", "Unrelated vault material.\n")
+        self.command("setup")
+        class Model:
+            def __init__(self):
+                self.requests = []
+
+            def conversation_route(self, payload, *, timeout):
+                return {"mode": "chat"}
+
+            def conversation(self, payload, *, timeout):
+                self.requests.append(payload)
+                return {"answer": "We can explore that idea together."}
+
+        model = Model()
+        with Store(self.vault) as store, patch.object(cli, "model_of", return_value=model), \
+             patch.object(cli.index, "retrieve") as retrieve, \
+             patch.object(cli.memory, "capture") as capture:
+            conf = cli.load_config(store)
+            one, two = cli.ChatSession(), cli.ChatSession()
+            output = StringIO()
+            one.respond(store, conf, "I think a story about a lighthouse would be fun.", stream=output)
+            one.respond(store, conf, "What about the ending?", stream=output)
+            two.respond(store, conf, "I think a garden would be fun.", stream=output)
+            retrieve.assert_not_called()
+            capture.assert_not_called()
+            self.assertEqual(model.requests[0]["history"], [])
+            self.assertIn("lighthouse", model.requests[1]["history"][0]["text"])
+            self.assertEqual(model.requests[2]["history"], [])
+            self.assertNotIn("Unrelated vault material", str(model.requests))
+            self.assertIsNone(one.last_report["evidence"])
+            self.assertEqual(one.last_report["routing"]["mode"], "chat")
+            self.assertIn("We can explore", output.getvalue())
+
+    def test_explicit_personal_recall_wins_over_conversation_classifier(self):
+        self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters into tokens.\n")
+        self.command("setup")
+        class Model:
+            def conversation_route(self, payload, *, timeout):
+                raise AssertionError("Course recall must not invoke conversation router")
+
+            def conversation(self, payload, *, timeout):
+                raise AssertionError("Course recall must not use conversation mode")
+
+            def __call__(self, payload, *, timeout):
+                return {"kind": "report", "claims": [
+                    {"text": "A lexer converts characters into tokens.",
+                     "source_ids": [payload["evidence"][0]["id"]]}], "suggestions": []}
+
+        with Store(self.vault) as store, patch.object(cli, "model_of", return_value=Model()):
+            session = cli.ChatSession()
+            session.respond(store, cli.load_config(store), "What did I learn in CS 430?", stream=StringIO())
+            self.assertEqual(session.last_report["coverage"]["collection"], "cs430")
+            self.assertTrue(session.last_report["used"])
+            self.assertNotEqual(session.last_report["routing"]["mode"], "chat")
+
+    def test_explicit_chat_mode_and_bounded_history(self):
+        self.command("setup")
+        class Model:
+            def conversation(self, payload, *, timeout):
+                self.payload = payload
+                return {"answer": "A concise reply."}
+        model = Model()
+        with Store(self.vault) as store, patch.object(cli, "model_of", return_value=model):
+            session = cli.ChatSession()
+            session.history = [{"role": "user", "text": str(i) + "x" * 3000} for i in range(20)]
+            session.respond(store, cli.load_config(store), "/chat Let's discuss a story.", stream=StringIO())
+            self.assertEqual(session.last_report["routing"]["by"], "explicit")
+            self.assertLessEqual(len(model.payload["history"]), 12)
+            self.assertLessEqual(sum(len(row["text"]) for row in model.payload["history"]), 12000)
+            self.assertLessEqual(len(session.history), 12)
+
     def test_router_accepts_only_bounded_modes(self):
         class Router:
             def __init__(self, mode):
