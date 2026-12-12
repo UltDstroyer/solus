@@ -100,6 +100,38 @@ claims are marked as verbatim wording or interpretation; a matching citation
 does not establish semantic correctness. Local model failures fall back to
 excerpts with a fixed diagnostic category, without displaying raw exceptions.
 
+## Solus desktop
+
+The Nix package also installs a native graphical client. After setup, launch
+it from a graphical terminal using either command:
+
+```sh
+solus gui
+solus-gui
+```
+
+Both use the same configured vault, state folder, model and indexing engine
+as the terminal. The desktop has a dark conversation view, New chat button,
+persistent conversation sidebar, rename and delete controls, a multiline
+composer and expandable source details. Enter sends a message; Shift+Enter
+inserts a newline. Ctrl+N opens a new chat. One response can be generated
+at a time; switching chats does not move an in-flight answer to the newly
+selected chat.
+
+Conversation titles and transcripts are stored atomically in `chats.json`
+inside the existing private Solus state folder. Course-specific follow-up
+context is saved per conversation; pending confirmations are not restored
+after a restart. Arbitrary prior messages are not yet supplied to the model.
+Deleting a chat removes that conversation's saved transcript, not independently
+saved memories or evidence traces. Backups of the vault may retain old copies.
+The GUI can disable automatic memory capture with `solus gui --no-learn`;
+conversation history is still saved. The existing filesystem boundary applies
+to the GUI and its worker threads. No local HTTP server, external GUI
+service, or model-driven operating-system commands are introduced.
+
+The Nix package includes Tkinter. For source-only development without the
+packaged launcher, use a Python environment that includes Tkinter.
+
 ## Chat presentation and local controls
 
 Bare `solus` starts the terminal chat with separate You and Solus turns,
