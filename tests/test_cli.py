@@ -159,6 +159,40 @@ class CliTests(unittest.TestCase):
         self.assertFalse(report["saved_memories"])
         self.assertIn("Hello", self.command("ask", "hello"))
 
+    def test_social_acknowledgments_never_search_or_invoke_model(self):
+        self.command("setup")
+        with patch.object(cli, "model_of") as model, \
+             patch.object(cli.index, "retrieve") as retrieve:
+            for text in ("awesome, thank you", "Perfect! Thanks!", "it works",
+                         "Thank you so much", "got it", "good night"):
+                with self.subTest(text=text):
+                    report = self.ask(text)
+                    self.assertEqual(report["limits"]["reason"], "conversation")
+                    self.assertFalse(report["used"])
+                    self.assertIsNone(report["evidence"])
+                    self.assertFalse(report["saved_memories"])
+            model.assert_not_called()
+            retrieve.assert_not_called()
+        for text in ("Thanks, explain lexers", "Great, what classes have I taken?",
+                     "What is awesome?", "Tell me about gratitude"):
+            self.assertIsNone(cli.greeting(text))
+
+    def test_acknowledgment_preserves_course_followup_context(self):
+        self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters into tokens.\n")
+        self.command("setup")
+        with Store(self.vault) as store, redirect_stdout(StringIO()) as output:
+            session = cli.ChatSession()
+            conf = cli.load_config(store)
+            session.respond(store, conf, "Tell me about lexers in CS 430")
+            previous = session.last_course_question
+            with patch.object(cli, "model_of") as model:
+                session.respond(store, conf, "awesome, thank you")
+                model.assert_not_called()
+            self.assertEqual(session.last_course_question, previous)
+            self.assertIn("You're welcome!", output.getvalue())
+            session.respond(store, conf, "Tell me more")
+            self.assertEqual(session.last_report["coverage"]["collection"], "cs430")
+
     def test_router_accepts_only_bounded_modes(self):
         class Router:
             def __init__(self, mode):
