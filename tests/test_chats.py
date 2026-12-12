@@ -85,3 +85,22 @@ class ChatHistoryTests(unittest.TestCase):
         self.assertEqual(restored.courses, ["cs445"])
         self.assertEqual(restored.pending, [])
         self.assertEqual(restored.last_course_question, "What did I learn in CS 445?")
+
+    def test_conversation_history_survives_reopen_without_crossing_chats(self):
+        try:
+            from solus import gui
+        except ImportError:
+            self.skipTest("Tkinter is unavailable in this Python environment")
+        first, second = chats.create_chat(self.store), chats.create_chat(self.store)
+        session = cli.ChatSession()
+        session.history = [{"role": "user", "text": "A lighthouse story"},
+                           {"role": "assistant", "text": "An interesting setting."}]
+        turn = chats.append_user(self.store, first, "A lighthouse story")
+        chats.append_reply(self.store, first, turn, "An interesting setting.",
+                           context=gui.session_context(session))
+        with Store(self.vault) as reopened:
+            restored = gui.restore_session(chats.get_chat(reopened, first))
+            unrelated = gui.restore_session(chats.get_chat(reopened, second))
+        self.assertEqual(restored.history, session.history)
+        self.assertEqual(unrelated.history, [])
+        self.assertEqual(restored.pending, [])
