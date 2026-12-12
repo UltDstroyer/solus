@@ -114,6 +114,28 @@ selected retrieval modes remain evidence-only. Model-generated examples may
 contain mistakes and should be reviewed before use. An unavailable or invalid
 supplement leaves the original grounded answer intact.
 
+## Natural conversation
+
+In terminal chat and the desktop application, ordinary discussion and
+brainstorming can use the local model without searching the vault. Explicit
+course, note, personal-record and saved-decision questions retain the grounded
+recall path. An intent classifier handles ambiguous conversational requests;
+common acknowledgments remain deterministic.
+
+To explicitly talk without vault retrieval, enter:
+
+```text
+/chat Let's brainstorm a story about a lighthouse.
+```
+
+Each chat keeps up to 12 recent conversational/general-knowledge messages
+with a total of 12,000 characters. These messages are kept separate from
+retrieved note passages and are not promoted into persistent factual memories.
+Desktop chat context survives reopening and is isolated per conversation.
+Older conversations are not automatically reconstructed from their full
+transcripts. No tools or system actions are available to the conversational
+model. Ambiguous intent may still be misclassified.
+
 ## Solus desktop
 
 The Nix package also installs a native graphical client. After setup, launch
@@ -135,7 +157,7 @@ selected chat.
 Conversation titles and transcripts are stored atomically in `chats.json`
 inside the existing private Solus state folder. Course-specific follow-up
 context is saved per conversation; pending confirmations are not restored
-after a restart. Arbitrary prior messages are not yet supplied to the model.
+after a restart. Recent conversational and general-knowledge turns can be supplied to the model; retrieved note reports remain separate.
 Deleting a chat removes that conversation's saved transcript, not independently
 saved memories or evidence traces. Backups of the vault may retain old copies.
 The GUI can disable automatic memory capture with `solus gui --no-learn`;
