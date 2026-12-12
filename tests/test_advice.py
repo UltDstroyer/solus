@@ -143,6 +143,31 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(report["suggestions"], [])
 
 
+class SupplementTests(unittest.TestCase):
+    def test_required_code_retries_empty_example(self):
+        from solus.advice import supplement
+        model = mock.Mock()
+        model.supplement.side_effect = [
+            {"answer": "A lexer produces tokens.", "language": "", "code": ""},
+            {"answer": "Check i < n.", "language": "Ruby", "code": "if i < n\n  i += 1\nend"},
+        ]
+        result = supplement("Show example code", [], model, require_code=True)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["content"]["language"], "ruby")
+        self.assertIn("\n  i += 1", result["content"]["code"])
+        self.assertTrue(model.supplement.call_args.args[0]["require_code"])
+
+    def test_missing_code_and_timeout_are_visible(self):
+        from solus.advice import supplement
+        model = mock.Mock()
+        model.supplement.return_value = {"answer": "No code.", "language": "", "code": ""}
+        result = supplement("Show code", [], model, require_code=True)
+        self.assertEqual(result, {"status": "missing_code", "attempts": 2})
+        model.supplement.side_effect = TimeoutError
+        self.assertEqual(supplement("Show code", [], model, require_code=True),
+                         {"status": "timeout", "attempts": 1})
+
 class OllamaTests(unittest.TestCase):
     @staticmethod
     def mock_response(connection, status, value):
