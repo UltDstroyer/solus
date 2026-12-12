@@ -50,9 +50,10 @@ def answer(store, conf, session, question, args):
             # Keep source paths in the expandable details, not the main answer.
             text = "\n".join(line for line in text.splitlines()
                              if not line.startswith("[Sources](")).strip()
-        expanded = io.StringIO()
-        cli.display(report, expanded, details=True)
-        details = expanded.getvalue().strip()
+        if report.get("limits", {}).get("reason") != "conversation":
+            expanded = io.StringIO()
+            cli.display(report, expanded, details=True)
+            details = expanded.getvalue().strip()
     return text or "No response.", details
 
 
