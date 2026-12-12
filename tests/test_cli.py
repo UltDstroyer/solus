@@ -392,6 +392,62 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["saved_memories"], [])
         self.assertIsNone(report["evidence"])
 
+    def test_generated_example_retains_topic_and_separate_provenance(self):
+        self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters into tokens.\n")
+        self.note("CS 450/Code.md", "# Code\nUnrelated waypoint example.\n")
+        self.command("setup")
+        class Model:
+            def __init__(self):
+                self.requests = []
+
+            def __call__(self, payload, *, timeout):
+                return {"kind": "report", "claims": [
+                    {"text": "A lexer converts characters into tokens.",
+                     "source_ids": [payload["evidence"][0]["id"]]}], "suggestions": []}
+
+            def supplement(self, payload, *, timeout):
+                self.requests.append(payload)
+                return {"answer": "Here is an illustrative token check.",
+                        "language": "python", "code": "if i < len(text):\n    token = text[i]"}
+
+        model = Model()
+        with Store(self.vault) as store, patch.object(cli, "model_of", return_value=model):
+            session = cli.ChatSession()
+            conf = cli.load_config(store)
+            output = StringIO()
+            session.respond(store, conf, "Tell me about lexers in CS 430", stream=output)
+            session.respond(store, conf, "show example code", stream=output)
+            report = session.last_report
+            self.assertEqual(report["knowledge_origin"], "hybrid")
+            self.assertEqual(report["supplement"]["origin"], "model_knowledge")
+            self.assertEqual(report["coverage"]["collection"], "cs430")
+            self.assertIn("lexers", model.requests[-1]["question"])
+            self.assertNotIn("waypoint", str(model.requests[-1]))
+            self.assertNotIn("CS 430/Lexer.md", str(model.requests[-1]))
+            self.assertEqual({row["file"] for row in report["used"]}, {"CS 430/Lexer.md"})
+            self.assertNotIn("if i <", report["summary"])
+            self.assertIn("if i < len(text):\n    token", output.getvalue())
+            self.assertIn("not original coursework", output.getvalue())
+
+    def test_source_only_requests_do_not_add_generated_examples(self):
+        self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters into tokens.\n")
+        self.command("setup")
+        class Model:
+            def __call__(self, payload, *, timeout):
+                return {"kind": "report", "claims": [
+                    {"text": "A lexer converts characters into tokens.",
+                     "source_ids": [payload["evidence"][0]["id"]]}], "suggestions": []}
+
+            def supplement(self, payload, *, timeout):
+                raise AssertionError("Source-only questions must not request a supplement")
+
+        with patch.object(cli, "model_of", return_value=Model()):
+            for args in (("Show exact example code from my notes in CS 430",),
+                         ("--mode", "find", "Explain lexers in CS 430"),
+                         ("What did I do in CS 430?",)):
+                report = self.ask(*args)
+                self.assertNotIn("supplement", report)
+
     def test_stale_and_out_of_scope_sources(self):
         original = self.note("Study/Rust.md", "# Rust\nRust handles lifetimes.\n")
         outside = self.note("Private/Secret.md", "# Rust\nNever use this file.\n")
