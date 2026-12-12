@@ -449,11 +449,18 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
         request = question
         if contextual_example:
             request += "\nEarlier user question: " + prior_question[:1000]
-        extra = advice.supplement(request, report.get("used", []), model)
-        if extra is not None:
-            report["supplement"] = extra
+        require_code = bool(re.search(r"\b(?:code|snippet|implementation)\b", question, re.I))
+        outcome = advice.supplement(request, report.get("used", []), model,
+                                    require_code=require_code)
+        report["supplement_status"] = {k: outcome[k] for k in ("status", "attempts")}
+        if outcome["status"] == "ok":
+            report["supplement"] = outcome["content"]
             report["knowledge_origin"] = "hybrid" if report.get("claims") else "model_knowledge"
             report["suggestions"] = []
+        elif require_code or example_followup(question):
+            report["suggestions"] = []
+            report["gaps"].append("Requested example could not be generated (" + outcome["status"] + "). "
+                                  "The retrieved notes are shown separately.")
     if (auto_general and not report.get("supplement") and strict_course is None and mode in {"find", "deep"} and not report.get("claims")
             and report.get("limits", {}).get("reason") in {"no_evidence", "unsupported"}
             and not failures and not coverage.get("errors")
@@ -563,6 +570,8 @@ def display(report, stream=None, *, details=False):
         emit("Workspace: " + report["workspace"])
     if details and report.get("routing"):
         emit("Routing: " + str(report["routing"]))
+    if details and report.get("supplement_status"):
+        emit("Supplement: " + str(report["supplement_status"]))
     evidence = report.get("evidence")
     if evidence:
         emit()
