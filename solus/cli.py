@@ -277,7 +277,22 @@ def general_question(question):
     return bool(re.match(r"^\s*(?:what|why|how|when|where|who|explain|describe|define|compare|contrast|tell|teach|can you explain|could you explain)\b", q))
 
 
-def ask(store, conf, question, context=None, mode="auto", collection=None, learn=True, *, focus_course=None):
+def wants_supplement(question):
+    """Educational expansion, not requests to invent facts about the user's history."""
+    q = question.casefold()
+    if re.search(r"\b(?:my|our|i|we)\s+(?:grade|grades|assignment|assignments|submission|submissions|code|notes|work|wrote|submitted|completed|implemented|learned|did|took|project)\b", q):
+        return False
+    if re.search(r"\b(?:exact|verbatim|original|from (?:my|the) notes|only (?:my|the) notes|according to)\b", q):
+        return False
+    return bool(re.search(r"\b(?:examples?|illustrat(?:e|ion)|explain|teach|demonstrat(?:e|ion)|how (?:does|do|would|can)|why (?:does|do|is|are))\b", q))
+
+
+def example_followup(question):
+    return bool(re.fullmatch(r"\s*(?:(?:can|could) you )?(?:show|give|write|provide)(?: me)?(?: an?| some)? (?:code|examples?|example code|code examples?)(?: please)?[.?!]*\s*",
+                             question.casefold()))
+
+
+def ask(store, conf, question, context=None, mode="auto", collection=None, learn=True, *, focus_course=None, prior_question=None):
     question = question.strip()
     if not question or len(question) > 4000:
         raise ValueError("Provide a question or statement of 1–4000 characters")
@@ -309,14 +324,16 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     folder = conf["contexts"].get(scope) if scope else None
     # CTX is a ranking hint, not a constraint. Ignore it for global inventories.
     active_scope = None if mode == "count" else scope
-    focused = (index.course_topic(data, question, candidate_course)
+    contextual_example = bool(prior_question and example_followup(question))
+    lookup_question = prior_question if contextual_example else question
+    focused = (index.course_topic(data, lookup_question, candidate_course)
                if candidate_course and mode == "find" and not collection else None)
     strict_course = None
     if focused:
         mode, routed_by, active_scope = "topic", "course_context", None
         strict_course = candidate_course
         result = focused
-    elif len(explicit_codes) == 1 and mode != "count":
+    elif (len(explicit_codes) == 1 or (contextual_example and candidate_course)) and mode != "count":
         # Explicit course identifiers are constraints, not ranking hints.
         # Even a missing course or topic cannot trigger global recall.
         strict_course = candidate_course
@@ -407,6 +424,8 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
         else:
             model_question = (question + "\nCourse context: " + course_label(candidate_course)
                               if focused else question)
+            if contextual_example:
+                model_question += "\nEarlier user question: " + prior_question[:1000]
             report = advice.advise(model_question, take, model, coverage=coverage,
                                    initial=8 if focused else 4)
             if focused and report["limits"]["reason"] == "unsupported":
@@ -421,7 +440,18 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
                     report["limits"]["reason"] = "topic_excerpts"
                     report["limits"]["model_used"] = False
 
-    if (auto_general and strict_course is None and mode in {"find", "deep"} and not report.get("claims")
+    if mode != "count" and wants_supplement(question) and (report.get("used") or contextual_example):
+        # Keep generated content separate from note-backed claims and citations.
+        # Pass only already-verified, bounded excerpts, never paths or tools.
+        request = question
+        if contextual_example:
+            request += "\nEarlier user question: " + prior_question[:1000]
+        extra = advice.supplement(request, report.get("used", []), model)
+        if extra is not None:
+            report["supplement"] = extra
+            report["knowledge_origin"] = "hybrid" if report.get("claims") else "model_knowledge"
+            report["suggestions"] = []
+    if (auto_general and not report.get("supplement") and strict_course is None and mode in {"find", "deep"} and not report.get("claims")
             and report.get("limits", {}).get("reason") in {"no_evidence", "unsupported"}
             and not failures and not coverage.get("errors")
             and callable(getattr(model, "general", None))):
@@ -496,6 +526,16 @@ def display(report, stream=None, *, details=False):
             emit(("• " if len(claims) > 1 else "") + claim["text"] + label)
     else:
         emit(report["summary"])
+    if extra := report.get("supplement"):
+        emit()
+        heading("General knowledge · generated example" if extra["code"] else "General knowledge · additional explanation")
+        emit(extra["answer"])
+        if extra["code"]:
+            emit()
+            emit("Code example (" + extra["language"] + ")")
+            emit(extra["code"])
+        emit()
+        emit("Generated for illustration; not original coursework.")
     if report["suggestions"]:
         emit()
         heading("Suggestions")
@@ -693,11 +733,15 @@ class ChatSession:
             question = self.last_course_question + " Explain the specific topics in more detail."
         prior_codes = index._course_keys(self.last_course_question or "")
         prior_course = next(iter(prior_codes)) if len(prior_codes) == 1 else None
-        report = ask(store, conf, question, context=context, learn=learn, focus_course=prior_course)
+        previous_topic = self.last_course_question
+        report = ask(store, conf, question, context=context, learn=learn, focus_course=prior_course,
+                     prior_question=previous_topic)
         self.courses = [item["course"] for item in report.get("count", {}).get("courses", [])
                         if item["folder_evidence"] and not item["explicit_completion"]]
         route = report.get("routing", {}).get("mode")
-        if route == "topic":
+        if previous_topic and example_followup(question) and route in {"topic", "cover"}:
+            self.last_course_question = previous_topic
+        elif route == "topic":
             code = report["coverage"]["collection"]
             self.last_course_question = (course_label(code) + ": " + question[:900]
                                          if not index._course_keys(question) else question[:1000])
