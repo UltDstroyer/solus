@@ -26,13 +26,15 @@ def restore_session(saved):
                        if isinstance(code, str) and re.fullmatch(r"[a-z]{2,6}\d{3}[a-z]?", code)]
     question = context.get("last_course_question")
     session.last_course_question = question[:1000] if isinstance(question, str) else None
+    session.history = cli.advice.recent_conversation(context.get("conversation_history", []))
     # A confirmation is never resumed after application restart.
     return session
 
 
 def session_context(session):
     return {"courses": list(session.courses),
-            "last_course_question": session.last_course_question}
+            "last_course_question": session.last_course_question,
+            "conversation_history": cli.advice.recent_conversation(session.history)}
 
 
 def answer(store, conf, session, question, args):
