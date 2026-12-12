@@ -221,6 +221,50 @@ class CliTests(unittest.TestCase):
         self.assertIn("Bagging combines", report["summary"])
         self.assertIn("LDA separates", report["summary"])
 
+    def test_course_overview_never_sends_other_course_or_project_notes(self):
+        self.note("College/CS 430/Lexer.md", "# Lexer\nA lexer converts characters to tokens.\n")
+        self.note("College/CS 450/Capstone.md", "# CS 430\nDeveloped waypoint_creation.\n")
+        self.note("Projects/Capstone.md", "CS 430 was mentioned. Planned capstone sprint 2.\n")
+        self.note("College/CS 430/CS 450/Mixed.md", "Ambiguous project folder.\n")
+        self.command("setup")
+        calls = []
+
+        def model(payload, *, timeout):
+            calls.append(payload)
+            evidence = payload["evidence"]
+            return {"kind": "report", "claims": [
+                {"text": "A lexer converts characters to tokens.", "source_ids": [evidence[0]["id"]]}
+            ], "suggestions": []}
+
+        with patch.object(cli, "model_of", return_value=model):
+            for question in ("what did i do in cs 430", "what did i learn in CS430"):
+                with self.subTest(question=question):
+                    report = self.ask(question)
+                    self.assertEqual(report["coverage"]["collection"], "cs430")
+                    self.assertEqual(report["routing"]["by"], "course_scope")
+                    self.assertEqual({row["file"] for row in report["used"]},
+                                     {"College/CS 430/Lexer.md"})
+                    self.assertNotIn("waypoint", report["summary"])
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertNotIn("waypoint", str(call["evidence"]))
+            self.assertNotIn("capstone", str(call["evidence"]).lower())
+            self.assertNotIn("Ambiguous project", str(call["evidence"]))
+
+    def test_named_course_missing_or_conflicting_collection_stays_empty(self):
+        self.note("CS 445/Notes.md", "CS 430 is mentioned in this unrelated note.\n")
+        self.note("CS 430/Notes.md", "Lexical analysis.\n")
+        self.command("setup")
+        with patch.object(cli, "model_of") as model:
+            missing = self.ask("What did I do in CS 999?")
+            conflicting = self.ask("--collection", "CS 445", "What did I do in CS 430?")
+            model.return_value.assert_not_called()
+            model.return_value.general.assert_not_called()
+        for report in (missing, conflicting):
+            self.assertEqual(report["limits"]["reason"], "no_evidence")
+            self.assertFalse(report["used"])
+            self.assertEqual(report["routing"]["by"], "course_scope")
+
     def test_course_topic_followup_prioritizes_actual_lexer_notes(self):
         self.note("CS 430/Lexer.md", "# Lexer\nA lexer converts characters to tokens.\n")
         self.note("CS 430/Other.md", "# Types\nStatic type checks.\n")
