@@ -1,6 +1,7 @@
 """Native desktop interface. All recall and storage stay inside the existing boundary."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import io
 import queue
 import re
@@ -8,7 +9,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 
-from . import chats, cli
+from . import chats, cli, reference
 
 BG = "#212121"
 SIDE = "#171717"
@@ -101,8 +102,12 @@ class App:
         self.history.bind("<<ListboxSelect>>", self.select_chat)
         self.button(sidebar, "Rename chat", self.rename).grid(row=4, column=0, sticky="ew")
         self.button(sidebar, "Delete chat", self.delete).grid(row=5, column=0, sticky="ew", pady=(5, 15))
+        self.panel = None
+        self.lookups = ThreadPoolExecutor(max_workers=1)
+        self.button(sidebar, "Reference panel", self.open_reference).grid(
+            row=6, column=0, sticky="ew", pady=(0, 10))
         tk.Label(sidebar, text="Local history · private vault", bg=SIDE, fg=MUTED,
-                 font=("Sans", 9)).grid(row=6, column=0, sticky="w")
+                 font=("Sans", 9)).grid(row=7, column=0, sticky="w")
 
         main = tk.Frame(root, bg=BG, padx=32, pady=18)
         main.grid(row=0, column=1, sticky="nsew")
@@ -162,6 +167,90 @@ class App:
                          activebackground="#414141", activeforeground=TEXT,
                          font=FONT, relief="flat", borderwidth=0, padx=12, pady=9,
                          cursor="hand2")
+
+    def open_reference(self):
+        if self.panel is not None and self.panel.winfo_exists():
+            self.panel.deiconify()
+            return
+        win = self.panel = tk.Toplevel(self.root, bg=BG)
+        win.title("Solus · Reference")
+        win.geometry("650x640")
+        state = reference.Selection()
+        bar = tk.Frame(win, bg=SIDE, padx=12, pady=10)
+        bar.pack(fill="x")
+        title = tk.Label(bar, text="Waiting for Rust in VS Code", bg=SIDE,
+                         fg=TEXT, font=("Sans", 13, "bold"))
+        title.pack(side="left")
+        link = tk.StringVar()
+        tk.Entry(win, textvariable=link, state="readonly", readonlybackground=PANEL,
+                 fg=TEXT, relief="flat", font=FONT).pack(fill="x", padx=18, pady=12)
+        body = tk.Text(win, bg=BG, fg=TEXT, font=FONT, wrap="word", relief="flat",
+                       padx=18, pady=10, spacing3=6, state="disabled")
+        results = queue.Queue()
+
+        def render(text):
+            body.configure(state="normal")
+            body.delete("1.0", "end")
+            body.insert("1.0", text)
+            body.configure(state="disabled")
+
+        def toggle():
+            state.pinned = not state.pinned
+            pin.configure(text="Resume" if state.pinned else "Pin")
+
+        pin = self.button(bar, "Pin", toggle, bg=PANEL)
+        pin.pack(side="right")
+        footer = tk.Frame(win, bg=SIDE)
+        footer.pack(side="bottom", fill="x")
+        body.pack(fill="both", expand=True)
+        generation = 0
+        future = None
+
+        def lookup(topic, serial):
+            try:
+                text = reference.excerpts(self.store, self.conf["roots"], topic)
+            except (OSError, ValueError, KeyError, TypeError):
+                text = "Notes unavailable. Check the Solus index."
+            results.put((serial, text))
+
+        def change(topic):
+            nonlocal generation, future
+            if not state.update(topic):
+                return
+            generation += 1
+            if future:
+                future.cancel()
+            if topic is None:
+                title.configure(text="Waiting for Rust in VS Code")
+                link.set("")
+                render("Open a Rust file or try a sample below.")
+                return
+            name, _, path = reference.TOPICS[topic]
+            title.configure(text=name)
+            link.set("https://doc.rust-lang.org/" + path)
+            render("Looking up notes…")
+            future = self.lookups.submit(lookup, topic, generation)
+
+        def sample(topic):
+            state.pinned = False
+            change(topic)
+            toggle()
+
+        for label, topic in (("Try trees", "trees"), ("Try E0382", "E0382"),
+                             ("Try E0502", "E0502")):
+            self.button(footer, label, lambda t=topic: sample(t)).pack(side="left")
+
+        def poll():
+            if not state.pinned:
+                change(reference.signal())
+            while not results.empty():
+                serial, text = results.get_nowait()
+                if generation == serial:
+                    render(text)
+            win.after(500, poll)
+
+        render("Move this panel to your second monitor. Open a Rust file or try a sample below.")
+        poll()
 
     def reload_sidebar(self):
         self.rows = chats.list_chats(self.store)
@@ -326,6 +415,7 @@ class App:
         if self.pending:
             messagebox.showinfo("Solus", "A response is in progress. Close after it finishes.", parent=self.root)
             return
+        self.lookups.shutdown(cancel_futures=True)
         self.root.destroy()
 
 

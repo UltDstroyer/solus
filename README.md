@@ -474,3 +474,31 @@ winner on fresh batches. Correctness still uses the packaged reference.
 A change to the reference source starts a fresh comparison history. The
 service retains old experiment refs. Its scope is arithmetic research only.
 It never imports generated code into the app or updates an installed package.
+
+## Dual-monitor Rust experiment
+
+In the Solus desktop sidebar, choose **Reference panel** and move the new
+window to your second display. The three sample buttons work without an
+editor extension. They pin a topic using real indexed notes. Choose **Resume**
+to follow VS Code again. **Pin** keeps the current topic in view until resumed.
+
+For live updates, include the flake package `solus-reference` in the VS Code
+extension list alongside your existing extensions. The extension source is
+in `integrations/vscode`. The extension and Solus must share a local Linux
+desktop session and XDG_RUNTIME_DIR. The extension activates for Rust in
+trusted workspaces. The editor and reference panel are separate windows.
+Placement is manual. Updates do not raise the panel or request focus.
+
+With a local Rust file focused, place the cursor on a tree declaration,
+a line containing & or a diagnostic marked E0382 or E0502. The bridge writes
+one of six fixed tokens (rust, trees, borrowing, E0382, E0502, idle) to a
+private runtime file named solus-reference. It never writes source lines,
+filenames or diagnostic messages. The panel clears after ten seconds without
+a fresh signal unless pinned. Other languages in the active editor send idle.
+
+The panel shows up to three matching excerpts from approved indexed notes
+and a selectable Rust documentation URL. It does not fetch web pages,
+capture screenshots, move other windows, save new memories or call a model.
+Line matching is heuristic. A compiler error must be exposed as an editor
+diagnostic with a supported code. Test the editor classifier with
+`node integrations/vscode/test.js` and the panel logic with the Python suite.

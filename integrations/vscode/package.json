@@ -1,0 +1,11 @@
+{
+  "name": "solus-reference",
+  "publisher": "solus-local",
+  "version": "0.1.0",
+  "displayName": "Solus Rust Reference",
+  "engines": {"vscode": "^1.85.0"},
+  "activationEvents": ["onLanguage:rust"],
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "capabilities": {"untrustedWorkspaces": {"supported": false}}
+}

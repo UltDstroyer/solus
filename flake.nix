@@ -19,6 +19,18 @@
           pkgs = nixpkgs.legacyPackages.${system};
           python = pkgs.python3.withPackages (ps: [ ps.tkinter ]);
         in {
+          solus-reference = pkgs.stdenvNoCC.mkDerivation {
+            pname = "solus-reference";
+            version = "0.1.0";
+            src = ./integrations/vscode;
+            dontBuild = true;
+            installPhase = ''
+              dest="$out/share/vscode/extensions/solus-local.solus-reference"
+              mkdir -p "$dest"
+              cp package.json extension.js "$dest/"
+            '';
+            passthru.vscodeExtUniqueId = "solus-local.solus-reference";
+          };
           default = pkgs.stdenvNoCC.mkDerivation {
             pname = "solus";
             version = "0.1.0";
