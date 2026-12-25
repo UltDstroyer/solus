@@ -308,6 +308,10 @@ def run(publish=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
+    action.add_argument("--generate", metavar="LOCAL_MODEL",
+                        help="generate and compare isolated arithmetic candidates via Ollama")
+    parser.add_argument("--port", type=int, default=11434)
+    parser.add_argument("--attempts", type=int, choices=(1, 2, 3), default=2)
     action.add_argument("--check-candidate", metavar="FILE",
                         help="compare a Python arithmetic module in a disposable Linux worker")
     action.add_argument("--archive", action="store_true",
@@ -317,11 +321,21 @@ def main():
     args = parser.parse_args()
     sys.dont_write_bytecode = True
     try:
-        if args.check_candidate:
+        if args.generate is not None:
+            if __package__:
+                from . import synthesis
+            else:
+                import synthesis
+            git("rev-parse", "--git-dir")
+            report = synthesis.run(sys.modules[__name__], args.generate, args.port, args.attempts)
+            if report["attempts"][-1]["status"] in ("local model unavailable", "invalid model response"):
+                print(json.dumps(report), file=sys.stderr)
+                raise SystemExit(1)
+        elif args.check_candidate is not None:
             report = inspect_candidate(args.check_candidate)
         else:
             report = archive() if args.archive else run(args.publish)
-    except (isolation.Rejected, UnicodeDecodeError, OSError) as exc:
+    except (isolation.Rejected, UnicodeDecodeError, OSError, subprocess.SubprocessError) as exc:
         reason = str(exc) if isinstance(exc, isolation.Rejected) else "input or worker unavailable"
         print(json.dumps({"status": "rejected", "reason": reason}), file=sys.stderr)
         raise SystemExit(1) from None
