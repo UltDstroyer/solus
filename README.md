@@ -403,3 +403,39 @@ The built-in tournament also requires worker checks before timing each new
 template. Only trusted templates continue to in-process benchmarking and
 regression tests. External Python has no promotion path. No service is
 installed and no application deployment or Nix generation changes.
+
+## Local neural generation experiments
+
+On the development branch, start a trusted local Ollama server with cloud
+features disabled and a model you already have installed. From the root
+of the trusted checkout, enter the development shell on NixOS and run one
+experiment. Substitute your installed model name as needed.
+
+```sh
+nix develop
+python3 -B tools/evolve.py --generate qwen3:8b --attempts 2
+git for-each-ref --format='%(refname)' refs/solus/experiments/
+```
+
+The command checks the Linux worker first. It then uses the existing Ollama
+adapter on 127.0.0.1 (default port 11434, configurable with --port).
+The request contains a fixed arithmetic task, a strategy and a prior status
+label. No vault, user questions, or previous candidate source is sent.
+Each model request has a 90-second deadline. The default is two attempts,
+with one to three selectable. The run stops at the first qualifying result.
+
+Only disposable workers compile proposed Python. Solus supplies an exact
+arithmetic fallback for expressions the generated function declines.
+Each proposal must match 524 standard cases and 268 additional cases.
+Two independent workloads compare nine paired batches of 2,048 expressions
+each, including worker startup and communication. Every timed output must
+match. Each workload requires seven wins and a 10% median improvement over
+the original checkout solver. This tests synthetic batch performance only.
+
+A qualifying source and its measurements are saved together as a JSON blob
+under the local Git ref printed in the report. To inspect it, use
+`git cat-file blob REF` with that ref. Treat saved source as untrusted.
+No checkout, deployment, automatic activation or model pull occurs. The
+--generate and --publish options are mutually exclusive. An ordinary run
+with no qualifying improvement reports that outcome. A missing model server,
+failed preflight or malformed final model response produces a nonzero exit.

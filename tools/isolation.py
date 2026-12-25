@@ -57,7 +57,7 @@ def execute(source, items, *, timeout=5):
                     proc.kill()
 
 
-def verify(source, reference, items):
+def expected_output(reference, items):
     expected = []
     for expr in items:
         try:
@@ -66,6 +66,10 @@ def verify(source, reference, items):
             expected.append(["error", str(error)])
         else:
             expected.append(["ok", str(value)])
-    if execute(source, items) != json.dumps(expected, ensure_ascii=True).encode("ascii"):
+    return json.dumps(expected, ensure_ascii=True).encode("ascii")
+
+
+def verify(source, reference, items):
+    if execute(source, items) != expected_output(reference, items):
         raise Rejected("candidate output mismatch")
     return len(items)
