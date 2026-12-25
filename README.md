@@ -367,7 +367,39 @@ compare with the selected implementation. Use --archive to save the selection
 under refs/solus/history and clear it before changing the base. Neither
 command modifies your working tree, branch or installed Solus generation.
 
-This first stage runs trusted source and tests with the developer's permissions.
-Temporary directories separate files but provide no security sandbox. It accepts
-no outside programs or model-written code, reads no personal workload, and
-does not push, deploy, install a scheduler or invoke Nix.
+## Checking generated Python in a Linux worker
+
+Use a trusted supervisor checkout with Linux and libseccomp 2. On NixOS,
+run `nix develop` from the checkout for the development environment.
+The normal Solus application does not require this worker.
+
+Keep external candidates outside the checkout. From the trusted root,
+test the worker against the existing solver, then supply a separate candidate.
+
+```sh
+python3 -B tools/evolve.py --check-candidate solus/reasoning.py
+python3 -B tools/evolve.py --check-candidate /path/to/candidate.py
+```
+
+Each candidate defines `calculate(expression)` and returns an exact
+`fractions.Fraction` or raises the same ValueError as the reference.
+The supervisor compares raw output with independently generated expected
+bytes for 524 synthetic inputs. Exit status 0 indicates a match on these
+cases only. The CLI rejects combining this mode with publication or archiving.
+Keep the supervisor, its imports, Python installation, library path and
+reference solver trusted. Do not launch the private worker directly.
+
+Each check starts a new isolated-mode Python process with a temporary working
+directory and a minimal environment. After preloading standard modules and
+closing input, the worker installs a default-deny seccomp filter before
+compiling candidate source. New imports that require file access will fail.
+Missing isolation support rejects the check. The worker receives no personal
+notes. Limits include 64 KiB source, 192 MiB address space, 2 CPU seconds,
+5 seconds wall time and 128 KiB output. The parent discards diagnostics and
+rejects unexpected output. This is process isolation on a shared Linux kernel.
+Use a separate disposable VM for hostile workloads.
+
+The built-in tournament also requires worker checks before timing each new
+template. Only trusted templates continue to in-process benchmarking and
+regression tests. External Python has no promotion path. No service is
+installed and no application deployment or Nix generation changes.

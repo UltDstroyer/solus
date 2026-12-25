@@ -9,11 +9,17 @@ import os
 from pathlib import Path
 import random
 import re
+import stat
 from statistics import median
 import subprocess
 import sys
 import tempfile
 import time
+
+if __package__:
+    from . import isolation
+else:
+    import isolation
 
 SOURCE = "solus/reasoning.py"
 REF = "refs/solus/validated"
@@ -104,6 +110,28 @@ def workload(seed):
     return items
 
 
+def isolated_check(source, reference):
+    items = workload(17) + workload(89) + [
+        "1/0", "2**65", "1 +", "1/3", "0.1+0.2", "-7//3", "5--3", "01+3",
+        "1+" * 90 + "1", "3/0.0", "9" * 257, "(2+3)*4"]
+    return isolation.verify(source, reference, items)
+
+
+def inspect_candidate(filename):
+    # External source is data only in the supervisor. Never add it to a
+    # checkout, import it, run a suite against it or allow it to publish.
+    fd = os.open(filename, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise isolation.Rejected("expected a regular file")
+        raw = source.read(65537)
+    if len(raw) > 65536:
+        raise isolation.Rejected("oversized candidate")
+    reference = load_solver(Path(__file__).resolve().parents[1] / SOURCE)
+    count = isolated_check(raw.decode("utf-8"), reference)
+    return {"status": "matched", "isolated_cases": count, "published": False}
+
+
 def benchmark(reference, candidate, seed):
     items = workload(seed)
     for expr in items:
@@ -188,7 +216,7 @@ def promote(previous, revision, health):
 
 
 def suite(root):
-    env = {key: os.environ[key] for key in ("PATH", "LANG", "SOLUS_REQUIRE_LANDLOCK")
+    env = {key: os.environ[key] for key in ("PATH", "LANG", "SOLUS_REQUIRE_LANDLOCK", "SOLUS_SECCOMP_LIB")
            if key in os.environ}
     result = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover",
                              "-s", "tests", "-q"], cwd=root, env=env,
@@ -232,13 +260,15 @@ def run(publish=False):
             if previous and code == match:
                 report["candidates"][name] = {"skipped": "already selected"}
                 continue
+            # Only fixed trusted templates proceed to in-process timing.
+            isolated = isolated_check(code, reference)
             file = root / ("candidate_" + name + ".py")
             file.write_text(code)
             candidate = load_solver(file)
             try:
                 cases = check(reference, candidate)
                 metrics = benchmark(incumbent, candidate, 17)
-                report["candidates"][name] = dict(metrics, checked=cases)
+                report["candidates"][name] = dict(metrics, checked=cases, isolated_cases=isolated)
                 if passes(metrics):
                     winners.append((metrics["ratio"], name))
             except (ArithmeticError, ValueError, TypeError):
@@ -278,13 +308,24 @@ def run(publish=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check-candidate", metavar="FILE",
+                        help="compare a Python arithmetic module in a disposable Linux worker")
     action.add_argument("--archive", action="store_true",
                         help="retain the validated revision under refs/solus/history and clear selection")
     action.add_argument("--publish", action="store_true",
                         help="advance refs/solus/validated locally after validation")
     args = parser.parse_args()
     sys.dont_write_bytecode = True
-    print(json.dumps(archive() if args.archive else run(args.publish), indent=2, sort_keys=True))
+    try:
+        if args.check_candidate:
+            report = inspect_candidate(args.check_candidate)
+        else:
+            report = archive() if args.archive else run(args.publish)
+    except (isolation.Rejected, UnicodeDecodeError, OSError) as exc:
+        reason = str(exc) if isinstance(exc, isolation.Rejected) else "input or worker unavailable"
+        print(json.dumps({"status": "rejected", "reason": reason}), file=sys.stderr)
+        raise SystemExit(1) from None
+    print(json.dumps(report, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":
