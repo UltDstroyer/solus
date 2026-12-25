@@ -280,6 +280,32 @@ class CliTests(unittest.TestCase):
         self.assertEqual(cli.choose_mode("Explain the relationship", None, Router("/etc/passwd")),
                          ("find", "fallback"))
 
+    def test_explicit_lookup_is_model_free_and_does_not_learn(self):
+        note = self.note("Reference.md", "# Parser\nA parser constructs syntax trees.\n")
+        original = note.read_bytes()
+        self.command("setup")
+        with patch.object(cli, "model_of", side_effect=AssertionError("model invoked")), \
+             patch.object(cli.memory, "capture", side_effect=AssertionError("memory capture invoked")):
+            report = self.ask("--mode", "lookup", "parser")
+            self.assertEqual(report["routing"], {"mode": "lookup", "by": "explicit", "retrieval_mode": "find"})
+            self.assertEqual(report["limits"]["model_calls"], 0)
+            self.assertIn("syntax trees", report["summary"])
+            self.assertIsNotNone(report["evidence"])
+            with Store(self.vault) as store:
+                session = cli.ChatSession()
+                output = StringIO()
+                session.respond(store, cli.load_config(store), "/lookup parser", stream=output)
+                self.assertIn("syntax trees", output.getvalue())
+                self.assertEqual(session.last_report["routing"]["mode"], "lookup")
+        self.assertEqual(note.read_bytes(), original)
+
+    def test_explicit_recall_mode_overrides_math_autorouting(self):
+        self.note("Math.md", "# Math\n2+2 is a sample expression.\n")
+        self.command("setup")
+        report = self.ask("--mode", "find", "2+2")
+        self.assertEqual(report["routing"]["mode"], "find")
+        self.assertNotIn("calculation", report)
+
     def test_confirmed_completion_followup_is_persistent_and_forgettable(self):
         self.note("Fall 2025/BIO 103/Notes.md", "Genetics.\n")
         self.note("Spring 2026/CS 361/Notes.md", "Concurrency.\n")

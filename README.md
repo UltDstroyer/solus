@@ -100,6 +100,43 @@ claims are marked as verbatim wording or interpretation; a matching citation
 does not establish semantic correctness. Local model failures fall back to
 excerpts with a fixed diagnostic category, without displaying raw exceptions.
 
+## Hybrid reasoning: deterministic fast paths
+
+Solus first uses exact code where a problem has a known, bounded algorithm.
+The configured local model remains available for ambiguous or qualitative
+questions, not for executing arithmetic or choosing sources. You retain control
+over the routing mode and can explicitly bypass model inference:
+
+```sh
+solus ask "0.1 + 0.2"
+solus ask --mode calc "(2 + 3) * 4"
+solus ask --mode lookup "Rust ownership"
+```
+
+In terminal and desktop chat, use `/calc EXPRESSION` and `/lookup QUERY`.
+Complete arithmetic expressions also take the automatic calculation path;
+requests for personal facts or prose (such as "calculate my GPA") are not
+converted into guessed formulas. Explicit recall modes override auto-routing.
+Calculation uses exact rational arithmetic, decimal literals, parentheses, and
+the operators `+`, `-`, `*`, `/`, `//`, `%`, `**`; exponents must be bounded
+integers. Fractions are returned exactly, so `0.1 + 0.2` yields `3/10`.
+The evaluator has fixed input, tree, exponent, and result-size limits. It does
+not execute code, import modules, read the vault, call models, or save memories.
+Invalid explicit calculations report an error rather than being sent to Ollama.
+
+Lookup uses the existing index, scope rules, source revision verification and
+code-built evidence trace, but returns extractive results without constructing
+or contacting the local model. It does not capture the query as a memory. It
+can still record an evidence trace inside the designated Solus state folder.
+Like other recall commands, lookup may report missing or stale evidence.
+
+JSON reports identify the selected fast path under `routing`, with zero model
+calls under `limits`; calculation also exposes exact numerator/denominator
+strings and evaluator/report timing (`compute_ms`). This timing excludes CLI
+startup, vault setup and UI rendering. Existing model-driven routes and the
+read-only/advisory boundary remain unchanged. This is the first step of a
+hybrid policy, not a learned confidence model or autonomous agent system.
+
 ## Hybrid educational answers
 
 Automatic recall can add a separately labelled general-knowledge explanation
