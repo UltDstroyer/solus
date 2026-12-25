@@ -5,6 +5,14 @@
     let
       each = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
     in {
+      devShells = each (system:
+        let pkgs = nixpkgs.legacyPackages.${system};
+        in {
+          default = pkgs.mkShell {
+            packages = [ pkgs.git pkgs.python312 pkgs.bubblewrap ];
+            SOLUS_SECCOMP_LIB = "${pkgs.lib.getLib pkgs.libseccomp}/lib/libseccomp.so.2";
+          };
+        });
       packages = each (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
