@@ -87,7 +87,8 @@ def retain(git, source, report):
     return ref
 
 
-def run(supervisor, name, port, attempts):
+def run(supervisor, name, port, attempts, *, incumbent=None, strategy_offset=0,
+        previous="first attempt", seen_hashes=()):
     if not 1 <= attempts <= len(STRATEGIES):
         raise isolation.Rejected("invalid attempt count")
     try:
@@ -97,14 +98,18 @@ def run(supervisor, name, port, attempts):
     baseline = Path(reasoning.__file__).read_text(encoding="utf-8")
     # Verify the worker can run the original before spending any inference.
     supervisor.isolated_check(baseline, reasoning.calculate)
+    comparator = incumbent or baseline
+    if incumbent is not None:
+        supervisor.isolated_check(incumbent, reasoning.calculate)
     seed = secrets.randbits(32)
     cases = supervisor.workload(seed) + [
         "01+1", "0.2+0.1", "2+3/5", "1 / 0", "1.2.3+4", "1+02", "1/0.0",
         "2**-2", "1\t* 2", ".5+.3", "1+2\n+3", "9"*255 + "+1"]
     records, seen = [], set()
-    for strategy in STRATEGIES[:attempts]:
+    for i in range(attempts):
+        strategy = STRATEGIES[(strategy_offset + i) % len(STRATEGIES)]
         row = {"strategy": strategy}
-        feedback = records[-1]["status"] if records else "first attempt"
+        feedback = records[-1]["status"] if records else previous
         records.append(row)
         try:
             code = generate(model, strategy, feedback)
@@ -114,7 +119,8 @@ def run(supervisor, name, port, attempts):
         except (ValueError, TypeError, KeyError, RecursionError):
             row["status"] = "invalid model response"
             continue
-        if code in seen:
+        row["digest"] = hashlib.sha256(code.encode()).hexdigest()
+        if code in seen or row["digest"] in seen_hashes:
             row["status"] = "duplicate"
             continue
         seen.add(code)
@@ -123,7 +129,7 @@ def run(supervisor, name, port, attempts):
             row["cases"] = supervisor.isolated_check(candidate, reasoning.calculate)
             row["holdout"] = isolation.verify(candidate, reasoning.calculate, cases)
             for phase, offset in (("screen", 100), ("confirmation", 200)):
-                metrics = measure(baseline, candidate, supervisor.workload, seed + offset)
+                metrics = measure(comparator, candidate, supervisor.workload, seed + offset)
                 row[phase] = metrics
                 if not supervisor.passes(metrics):
                     row["status"] = "insufficient improvement"
@@ -131,7 +137,8 @@ def run(supervisor, name, port, attempts):
             else:
                 row["status"] = "qualified"
                 row["ref"] = retain(supervisor.git, candidate, dict(
-                    row, model=name, seed=seed, baseline_sha256=hashlib.sha256(
+                    row, model=name, seed=seed, comparator_sha256=hashlib.sha256(
+                        comparator.encode()).hexdigest(), baseline_sha256=hashlib.sha256(
                         baseline.encode()).hexdigest()))
                 break
         except isolation.Rejected:
