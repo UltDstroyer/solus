@@ -333,3 +333,41 @@ Use a synthetic Obsidian vault to test the new implementation without private no
 - Confirm corrections win and forgotten memories stay forgotten. Verify that the scan and query leave source files byte-for-byte unchanged, refuse writes through path traversal or symlinks, and create no persistent Solus files outside its designated folder.
 
 Compare source coverage, claim support, and lookup time against a new, simple keyword-only baseline. Measure candidate selection separately from model-reading time. Measure whether extra evidence batches improve summaries enough to justify their time.
+
+## Local optimization supervisor
+
+Run from the root of a trusted Git checkout with Python 3.11+, Git and
+a configured Git author. The supervisor reads committed HEAD. It ignores
+uncommitted application changes. Run it with the checked-in tool.
+
+```sh
+python3 -B tools/evolve.py
+python3 -B tools/evolve.py --publish
+git show refs/solus/validated
+git diff HEAD refs/solus/validated
+python3 -B tools/evolve.py --archive
+```
+
+The default runs one comparison and prints JSON. Each invocation generates
+integer and decimal arithmetic dispatch code from fixed templates in temporary
+directories. It checks exact results, invalid inputs and fallback behavior,
+then compares nine alternating timing runs on 256 synthetic expressions.
+A candidate must win at least seven runs and reduce median batch time by
+at least 10% on each of two seeds. The baseline and selected implementation
+must pass the regression suite with identical run and skip counts. Inspect
+the skip counts. Set SOLUS_REQUIRE_LANDLOCK=1 to require the Linux Landlock
+checks as in CI. Timings exclude startup, retrieval and model inference.
+
+With --publish a qualified result becomes a local Git commit with its report
+in the message. The supervisor updates refs/solus/validated using the expected
+old revision and rechecks the committed code in a fresh directory. A caught
+health-check failure restores the old selection unless another writer has
+already moved it. A hard process kill can interrupt that check. Later runs
+compare with the selected implementation. Use --archive to save the selection
+under refs/solus/history and clear it before changing the base. Neither
+command modifies your working tree, branch or installed Solus generation.
+
+This first stage runs trusted source and tests with the developer's permissions.
+Temporary directories separate files but provide no security sandbox. It accepts
+no outside programs or model-written code, reads no personal workload, and
+does not push, deploy, install a scheduler or invoke Nix.
