@@ -401,8 +401,8 @@ Use a separate disposable VM for hostile workloads.
 
 The built-in tournament also requires worker checks before timing each new
 template. Only trusted templates continue to in-process benchmarking and
-regression tests. External Python has no promotion path. No service is
-installed and no application deployment or Nix generation changes.
+regression tests. External Python has no promotion path. The standalone command installs no service
+and makes no deployment or Nix generation changes.
 
 ## Local neural generation experiments
 
@@ -439,3 +439,38 @@ No checkout, deployment, automatic activation or model pull occurs. The
 --generate and --publish options are mutually exclusive. An ordinary run
 with no qualifying improvement reports that outcome. A missing model server,
 failed preflight or malformed final model response produces a nonzero exit.
+
+## Continuous experiments on NixOS
+
+The flake exports a NixOS module for a desktop that already has a local
+Ollama server and model. Include it once in the system configuration
+(where the flake input is named solus) and activate that system generation.
+
+```nix
+{
+  imports = [ inputs.solus.nixosModules.solus-evolution ];
+  services.solus-evolution.enable = true;
+}
+```
+
+The service starts at boot without a desktop login. The defaults are
+qwen3:8b and loopback port 11434. Override services.solus-evolution.model
+or .port if needed. The service does not install models or start Ollama.
+A separate dynamic user owns the experiment Git repository, lock and atomic
+checkpoint in /var/lib/solus-evolution. It has no need for an Obsidian vault.
+The system journal records round outcomes. Disabling the service stops new
+experiments and leaves the saved results intact.
+
+One round runs at a time. The next check follows a successful round by one
+second. A high one-minute system load defers new work, checked each second.
+This check does not measure GPU usage or cancel an in-flight request. Repeated
+misses back off to five minutes. An offline model waits at least 30 seconds.
+CPU weight and memory controls apply to the supervisor and its workers.
+Ollama runs independently and can still use substantial GPU resources.
+
+The service varies the strategy, optimization hint and round number, skips
+recently tested proposals and compares each challenger against the saved
+winner on fresh batches. Correctness still uses the packaged reference.
+A change to the reference source starts a fresh comparison history. The
+service retains old experiment refs. Its scope is arithmetic research only.
+It never imports generated code into the app or updates an installed package.

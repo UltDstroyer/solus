@@ -5,6 +5,7 @@
     let
       each = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
     in {
+      nixosModules.solus-evolution = import ./evolution.nix;
       devShells = each (system:
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
