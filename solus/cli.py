@@ -13,7 +13,7 @@ import threading
 import time
 from urllib.parse import quote
 
-from . import __version__, advice, index, memory
+from . import __version__, advice, index, memory, reasoning
 from .workspace import BoundaryError, STATE_NAME, Store
 
 _CONFIG = "config.json"
@@ -308,12 +308,25 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     question = question.strip()
     if not question or len(question) > 4000:
         raise ValueError("Provide a question or statement of 1–4000 characters")
+    if mode == "calc":
+        if collection:
+            raise ValueError("A calculation does not use a note collection.")
+        return reasoning.report(reasoning.expression_of(question) or question, explicit=True)
+    if mode == "auto" and not collection:
+        if (expression := reasoning.expression_of(question)) is not None:
+            return reasoning.report(expression)
+    lookup_only = mode == "lookup"
+    if lookup_only:
+        # A deliberate model-free evidence path, retaining the existing index,
+        # source verification and scope constraints. Queries are not memories.
+        mode = "cover" if collection else "find"
+        learn = False
     scope = scope_name(context) if context is not None else workspace_hint()
     if mode == "auto" and not collection and (reply := greeting(question)):
         return {"summary": reply, "suggestions": [], "used": [], "claims": [],
                 "gaps": [], "saved_memories": [], "workspace": None, "evidence": None,
                 "limits": {"reason": "conversation", "model_used": False}}
-    model = model_of(conf)
+    model = None if lookup_only else model_of(conf)
     if mode == "general":
         report = advice.general_answer(question, model)
         return dict(report, routing={"mode": "general", "by": "explicit"})
@@ -493,8 +506,11 @@ def ask(store, conf, question, context=None, mode="auto", collection=None, learn
     # carries source locations; these are the bounded, verified selections.
     report["used"] = [{k: x[k] for k in ("id", "file", "heading", "start", "end") if k in x}
                       for x in report.get("used", [])]
+    routing = {"mode": mode, "by": routed_by}
+    if lookup_only:
+        routing = {"mode": "lookup", "by": routed_by, "retrieval_mode": mode}
     return dict(report, evidence=trace, workspace=active_scope, scope_folder=folder if active_scope else None,
-                routing={"mode": mode, "by": routed_by},
+                routing=routing,
                 coverage=coverage, saved_memories=[row["id"] for row in added])
 
 
@@ -517,6 +533,12 @@ def display(report, stream=None, *, details=False):
         emit()
     if report.get("knowledge_origin") == "model_knowledge":
         heading("General knowledge · not verified against your notes")
+        emit()
+    elif report.get("knowledge_origin") == "deterministic":
+        heading("Deterministic calculation · no model used")
+        emit()
+    elif report.get("routing", {}).get("mode") == "lookup":
+        heading("Offline lookup · verified note excerpts")
         emit()
     count = report.get("count")
     claims = report.get("claims", [])
@@ -630,7 +652,7 @@ def parser():
     entries = commands.add_parser("ask", help="ask a question or share a decision")
     entries.add_argument("question", nargs="+")
     entries.add_argument("--context", help="override CTX workspace")
-    entries.add_argument("--mode", choices=("auto", "find", "cover", "deep", "count", "general"), default="auto")
+    entries.add_argument("--mode", choices=("auto", "find", "cover", "deep", "count", "general", "calc", "lookup"), default="auto")
     entries.add_argument("--collection", help="relative indexed folder for cover or count")
     entries.add_argument("--no-learn", action="store_true")
     entries.add_argument("--json", action="store_true", help="machine-readable report")
@@ -738,6 +760,25 @@ class ChatSession:
             print(*values, file=stream)
 
         q = question.strip().casefold().rstrip(".!?")
+        stripped = question.strip()
+        explicit_calc = q == "/calc" or q.startswith("/calc ")
+        expression = (stripped[len("/calc"):].strip() if explicit_calc
+                      else reasoning.expression_of(question))
+        if expression is not None:
+            self.pending = []
+            self.last_report = reasoning.report(expression, explicit=explicit_calc)
+            # Calculations neither overwrite topic context nor become memories.
+            display(self.last_report, stream)
+            return
+        if q == "/lookup" or q.startswith("/lookup "):
+            self.pending = []
+            query = stripped[len("/lookup"):].strip()
+            if not query:
+                emit("Usage: /lookup QUERY")
+                return
+            self.last_report = ask(store, conf, query, context=context, mode="lookup", learn=False)
+            display(self.last_report, stream)
+            return
         if q.startswith("/chat "):
             self.pending = []
             self.converse(question.strip()[len("/chat "):], model_of(conf), "explicit", stream)
@@ -771,6 +812,8 @@ class ChatSession:
                 emit("/details  Show full sources and limitations\n"
                       "/scan     Refresh the vault index\n"
                       "/ctx      Show the current workspace hint\n"
+                      "/calc EXPRESSION  Calculate exactly without a model\n"
+                      "/lookup QUERY  Retrieve verified note excerpts without a model\n"
                       "/general QUESTION  Answer from the local model only\n"
                       "/chat MESSAGE  Converse without vault retrieval\n"
                       "/exit     Leave chat")
